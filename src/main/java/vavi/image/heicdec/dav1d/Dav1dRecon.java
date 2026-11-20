@@ -52,11 +52,11 @@ public final class Dav1dRecon {
             int ss_ver = layout == DAV1D_PIXEL_LAYOUT_I420 ? 1 : 0;
             int ss_hor = layout != DAV1D_PIXEL_LAYOUT_I444 ? 1 : 0;
             boolean not_one_blk =
-                    (b_dim[2] - (b_dim[2] != 0 && ss_hor != 0 ? 1 : 0) > t_dim.lw) ||
-                    (b_dim[3] - (b_dim[3] != 0 && ss_ver != 0 ? 1 : 0) > t_dim.lh);
+                    (b_dim[2] - (b_dim[2] != 0 && ss_hor != 0 ? 1 : 0) > t_dim.lw()) ||
+                    (b_dim[3] - (b_dim[3] != 0 && ss_ver != 0 ? 1 : 0) > t_dim.lh());
 
             int ca = 0;
-            int na = 1 << t_dim.lw;
+            int na = 1 << t_dim.lw();
             for (int i = 0; i < na; i++) {
                 if ((a[aOff + i] & 0xFF) != 0x40) {
                     ca = 1;
@@ -64,7 +64,7 @@ public final class Dav1dRecon {
                 }
             }
             int cl = 0;
-            int nl = 1 << t_dim.lh;
+            int nl = 1 << t_dim.lh();
             for (int i = 0; i < nl; i++) {
                 if ((l[lOff + i] & 0xFF) != 0x40) {
                     cl = 1;
@@ -72,16 +72,16 @@ public final class Dav1dRecon {
                 }
             }
             return 7 + (not_one_blk ? 3 : 0) + ca + cl;
-        } else if (b_dim[2] == t_dim.lw && b_dim[3] == t_dim.lh) {
+        } else if (b_dim[2] == t_dim.lw() && b_dim[3] == t_dim.lh()) {
             return 0;
         } else {
             int la = 0;
-            int na = 1 << t_dim.lw;
+            int na = 1 << t_dim.lw();
             for (int i = 0; i < na; i++) {
                 la |= a[aOff + i] & 0xFF;
             }
             int ll = 0;
-            int nl = 1 << t_dim.lh;
+            int nl = 1 << t_dim.lh();
             for (int i = 0; i < nl; i++) {
                 ll |= l[lOff + i] & 0xFF;
             }
@@ -92,8 +92,8 @@ public final class Dav1dRecon {
     private static int get_dc_sign_ctx(TxfmInfo t_dim,
                                        byte[] a, int aOff,
                                        byte[] l, int lOff) {
-        int na = t_dim.w;
-        int nl = t_dim.h;
+        int na = t_dim.w();
+        int nl = t_dim.h();
         int sum = 0;
         for (int i = 0; i < na; i++) {
             sum += (a[aOff + i] & 0xFF) >>> 6;
@@ -141,7 +141,7 @@ public final class Dav1dRecon {
 
         // does this block have any non-zero coefficients
         int sctx = get_skip_ctx(t_dim, bs, a, aOff, l, lOff, chroma, f.cur.p.layout);
-        int all_skip = dav1d_msac_decode_bool_adapt(ts.msac, ts.cdf.coef.skip[t_dim.ctx][sctx]);
+        int all_skip = dav1d_msac_decode_bool_adapt(ts.msac, ts.cdf.coef.skip[t_dim.ctx()][sctx]);
         if (all_skip != 0) {
             resCtxOut[0] = 0x40;
             txtpOut[0] = lossless != 0 ? WHT_WHT : DCT_DCT;
@@ -151,9 +151,9 @@ public final class Dav1dRecon {
         // transform type (chroma: derived, luma: explicitly coded)
         int txtp;
         if (lossless != 0) {
-            assert t_dim.max == TX_4X4;
+            assert t_dim.max() == TX_4X4;
             txtp = WHT_WHT;
-        } else if (t_dim.max + (intra ? 1 : 0) >= TX_64X64) {
+        } else if (t_dim.max() + (intra ? 1 : 0) >= TX_64X64) {
             txtp = DCT_DCT;
         } else if (chroma) {
             // inferred from either the luma txtp (inter) or a LUT (intra)
@@ -169,27 +169,27 @@ public final class Dav1dRecon {
             if (intra) {
                 int y_mode_nofilt = b.y_mode == FILTER_PRED
                         ? dav1d_filter_mode_to_y_mode[b.y_angle] : b.y_mode;
-                if (f.frame_hdr.reduced_txtp_set != 0 || t_dim.min == TX_16X16) {
+                if (f.frame_hdr.reduced_txtp_set != 0 || t_dim.min() == TX_16X16) {
                     idx = dav1d_msac_decode_symbol_adapt8(ts.msac,
-                            ts.cdf.m.txtp_intra2[t_dim.min][y_mode_nofilt], 4);
+                            ts.cdf.m.txtp_intra2[t_dim.min()][y_mode_nofilt], 4);
                     txtp = dav1d_tx_types_per_set[idx];
                 } else {
                     idx = dav1d_msac_decode_symbol_adapt8(ts.msac,
-                            ts.cdf.m.txtp_intra1[t_dim.min][y_mode_nofilt], 6);
+                            ts.cdf.m.txtp_intra1[t_dim.min()][y_mode_nofilt], 6);
                     txtp = dav1d_tx_types_per_set[idx + 5];
                 }
             } else {
-                if (f.frame_hdr.reduced_txtp_set != 0 || t_dim.max == TX_32X32) {
+                if (f.frame_hdr.reduced_txtp_set != 0 || t_dim.max() == TX_32X32) {
                     idx = dav1d_msac_decode_bool_adapt(ts.msac,
-                            ts.cdf.m.txtp_inter3[t_dim.min]);
+                            ts.cdf.m.txtp_inter3[t_dim.min()]);
                     txtp = idx != 0 ? DCT_DCT : IDTX;
-                } else if (t_dim.min == TX_16X16) {
+                } else if (t_dim.min() == TX_16X16) {
                     idx = dav1d_msac_decode_symbol_adapt16(ts.msac,
                             ts.cdf.m.txtp_inter2, 11);
                     txtp = dav1d_tx_types_per_set[idx + 12];
                 } else {
                     idx = dav1d_msac_decode_symbol_adapt16(ts.msac,
-                            ts.cdf.m.txtp_inter1[t_dim.min], 15);
+                            ts.cdf.m.txtp_inter1[t_dim.min()], 15);
                     txtp = dav1d_tx_types_per_set[idx + 24];
                 }
             }
@@ -198,50 +198,35 @@ public final class Dav1dRecon {
 
         // find end-of-block (eob)
         int eob;
-        int slw = imin(t_dim.lw, TX_32X32), slh = imin(t_dim.lh, TX_32X32);
+        int slw = imin(t_dim.lw(), TX_32X32), slh = imin(t_dim.lh(), TX_32X32);
         int tx2dszctx = slw + slh;
         int tx_class = dav1d_tx_type_class[txtp];
         int is_1d = tx_class != TX_CLASS_2D ? 1 : 0;
-        switch (tx2dszctx) {
-            case 0:
-                eob = dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_16[chromaIdx][is_1d], 4);
-                break;
-            case 1:
-                eob = dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_32[chromaIdx][is_1d], 5);
-                break;
-            case 2:
-                eob = dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_64[chromaIdx][is_1d], 6);
-                break;
-            case 3:
-                eob = dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_128[chromaIdx][is_1d], 7);
-                break;
-            case 4:
-                eob = dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_256[chromaIdx][is_1d], 8);
-                break;
-            case 5:
-                eob = dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_512[chromaIdx], 9);
-                break;
-            case 6:
-                eob = dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_1024[chromaIdx], 10);
-                break;
-            default:
-                throw new AssertionError("Invalid tx2dszctx: " + tx2dszctx);
-        }
+        eob = switch (tx2dszctx) {
+            case 0 -> dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_16[chromaIdx][is_1d], 4);
+            case 1 -> dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_32[chromaIdx][is_1d], 5);
+            case 2 -> dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_64[chromaIdx][is_1d], 6);
+            case 3 -> dav1d_msac_decode_symbol_adapt8(ts.msac, ts.cdf.coef.eob_bin_128[chromaIdx][is_1d], 7);
+            case 4 -> dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_256[chromaIdx][is_1d], 8);
+            case 5 -> dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_512[chromaIdx], 9);
+            case 6 -> dav1d_msac_decode_symbol_adapt16(ts.msac, ts.cdf.coef.eob_bin_1024[chromaIdx], 10);
+            default -> throw new AssertionError("Invalid tx2dszctx: " + tx2dszctx);
+        };
         if (eob > 1) {
             int eob_bin = eob - 2;
-            int[] eob_hi_bit_cdf = ts.cdf.coef.eob_hi_bit[t_dim.ctx][chromaIdx][eob_bin];
+            int[] eob_hi_bit_cdf = ts.cdf.coef.eob_hi_bit[t_dim.ctx()][chromaIdx][eob_bin];
             int eob_hi_bit = dav1d_msac_decode_bool_adapt(ts.msac, eob_hi_bit_cdf);
             eob = ((eob_hi_bit | 2) << eob_bin) | dav1d_msac_decode_bools(ts.msac, eob_bin);
         }
         assert eob >= 0;
 
         // base tokens
-        int[][] eob_cdf = ts.cdf.coef.eob_base_tok[t_dim.ctx][chromaIdx];
-        int[][] hi_cdf = ts.cdf.coef.br_tok[imin(t_dim.ctx, 3)][chromaIdx];
+        int[][] eob_cdf = ts.cdf.coef.eob_base_tok[t_dim.ctx()][chromaIdx];
+        int[][] hi_cdf = ts.cdf.coef.br_tok[imin(t_dim.ctx(), 3)][chromaIdx];
         int rc, dc_tok;
 
         if (eob != 0) {
-            int[][] lo_cdf = ts.cdf.coef.base_tok[t_dim.ctx][chromaIdx];
+            int[][] lo_cdf = ts.cdf.coef.base_tok[t_dim.ctx()][chromaIdx];
             byte[] levels = t.levels; // bits 0-5: tok, 6-7: lo_tok
 
             // eob
@@ -375,7 +360,7 @@ public final class Dav1dRecon {
         // residual and sign
         int[] dq_tbl = ts.dq[b.seg_id][plane];
         byte[] qm_tbl = txtp < IDTX ? f.qm[tx][plane] : null;
-        int dq_shift = imax(0, t_dim.ctx - 2);
+        int dq_shift = imax(0, t_dim.ctx() - 2);
         int cf_max = ~(~127 << f.cur.p.bpc);
         int cul_level, dc_sign_level;
 
@@ -484,15 +469,15 @@ public final class Dav1dRecon {
                                        short[] dst, int dstOff) {
         Dav1dFrameContext f = t.f;
         TxfmInfo t_dim = dav1d_txfm_dimensions[ytx];
-        int txw = t_dim.w, txh = t_dim.h;
+        int txw = t_dim.w(), txh = t_dim.h();
 
         /* y_off can be larger than 3 since lossless blocks use TX_4X4 but can't
          * be split. Avoids an undefined left shift. */
         if (depth < 2 && tx_split[depth] != 0 &&
             (tx_split[depth] & (1 << (y_off * 4 + x_off))) != 0) {
-            int sub = t_dim.sub;
+            int sub = t_dim.sub();
             TxfmInfo sub_t_dim = dav1d_txfm_dimensions[sub];
-            int txsw = sub_t_dim.w, txsh = sub_t_dim.h;
+            int txsw = sub_t_dim.w(), txsh = sub_t_dim.h();
 
             read_coef_tree(t, bs, b, sub, depth + 1, tx_split,
                     x_off * 2, y_off * 2, dst, dstOff);
@@ -826,16 +811,16 @@ public final class Dav1dRecon {
                 int y, x;
                 int sub_w4 = imin(w4, init_x + 16);
                 for (y = init_y, t.by += init_y; y < sub_h4;
-                     y += t_dim.h, t.by += t_dim.h) {
+                     y += t_dim.h(), t.by += t_dim.h()) {
                     int dstOff = 4 * (t.by * f.cur.stride[0] + t.bx + init_x);
                     for (x = init_x, t.bx += init_x; x < sub_w4;
-                         x += t_dim.w, t.bx += t_dim.w) {
+                         x += t_dim.w(), t.bx += t_dim.w()) {
                         if (b.pal_sz[0] == 0) {
                             angleOut[0] = b.y_angle;
                             int edge_flags =
-                                    (((y > init_y || sb_has_tr == 0) && (x + t_dim.w >= sub_w4))
+                                    (((y > init_y || sb_has_tr == 0) && (x + t_dim.w() >= sub_w4))
                                             ? 0 : EDGE_I444_TOP_HAS_RIGHT) |
-                                    ((x > init_x || (sb_has_bl == 0 && y + t_dim.h >= sub_h4))
+                                    ((x > init_x || (sb_has_bl == 0 && y + t_dim.h() >= sub_h4))
                                             ? 0 : EDGE_I444_LEFT_HAS_BOTTOM);
                             short[] top_sb_edge = null;
                             int top_sb_edge_off = 0;
@@ -850,11 +835,11 @@ public final class Dav1dRecon {
                                     ts.tiling.col_end, ts.tiling.row_end,
                                     edge_flags, f.cur.data[0], dstOff, f.cur.stride[0],
                                     top_sb_edge, top_sb_edge_off,
-                                    b.y_mode, angleOut, t_dim.w, t_dim.h,
+                                    b.y_mode, angleOut, t_dim.w(), t_dim.h(),
                                     f.seq_hdr.intra_edge_filter != 0,
                                     edge, edgeOff, f.bitdepth_max);
                             Dav1dIpred.intra_pred(m, f.cur.data[0], dstOff, f.cur.stride[0],
-                                    edge, edgeOff, t_dim.w * 4, t_dim.h * 4,
+                                    edge, edgeOff, t_dim.w() * 4, t_dim.h() * 4,
                                     angleOut[0] | intra_flags,
                                     4 * f.bw - 4 * t.bx, 4 * f.bh - 4 * t.by,
                                     f.bitdepth_max);
@@ -864,17 +849,17 @@ public final class Dav1dRecon {
                             int eob = decode_coefs(t, t.a.lcoef, bx4 + x, t.l.lcoef, by4 + y,
                                     b.tx, bs, b, true, 0, t.cf, txtpOut, cfCtxOut);
                             byte cfCtxByte = (byte) cfCtxOut[0];
-                            Arrays.fill(t.a.lcoef, bx4 + x, bx4 + x + imin(t_dim.w, f.bw - t.bx), cfCtxByte);
-                            Arrays.fill(t.l.lcoef, by4 + y, by4 + y + imin(t_dim.h, f.bh - t.by), cfCtxByte);
+                            Arrays.fill(t.a.lcoef, bx4 + x, bx4 + x + imin(t_dim.w(), f.bw - t.bx), cfCtxByte);
+                            Arrays.fill(t.l.lcoef, by4 + y, by4 + y + imin(t_dim.h(), f.bh - t.by), cfCtxByte);
                             if (eob >= 0) {
                                 Dav1dItx.itxfm_add(b.tx, txtpOut[0], f.cur.data[0], dstOff,
                                         f.cur.stride[0], t.cf, 0, eob, f.bitdepth_max);
                             }
                         } else {
-                            Arrays.fill(t.a.lcoef, bx4 + x, bx4 + x + t_dim.w, (byte) 0x40);
-                            Arrays.fill(t.l.lcoef, by4 + y, by4 + y + t_dim.h, (byte) 0x40);
+                            Arrays.fill(t.a.lcoef, bx4 + x, bx4 + x + t_dim.w(), (byte) 0x40);
+                            Arrays.fill(t.l.lcoef, by4 + y, by4 + y + t_dim.h(), (byte) 0x40);
                         }
-                        dstOff += 4 * t_dim.w;
+                        dstOff += 4 * t_dim.w();
                     }
                     t.bx -= x;
                 }
@@ -892,8 +877,8 @@ public final class Dav1dRecon {
                                     4 * (t.by & ~ss_ver) * f.cur.stride[0];
                     int uv_off = 4 * ((t.bx >> ss_hor) + (t.by >> ss_ver) * stride);
 
-                    int furthest_r = ((cw4 << ss_hor) + t_dim.w - 1) & ~(t_dim.w - 1);
-                    int furthest_b = ((ch4 << ss_ver) + t_dim.h - 1) & ~(t_dim.h - 1);
+                    int furthest_r = ((cw4 << ss_hor) + t_dim.w() - 1) & ~(t_dim.w() - 1);
+                    int furthest_b = ((ch4 << ss_ver) + t_dim.h() - 1) & ~(t_dim.h() - 1);
                     Dav1dIpred.cfl_ac(f.cur.p.layout - 1, ac, f.cur.data[0], y_src_off,
                             f.cur.stride[0],
                             cbw4 - (furthest_r >> ss_hor),
@@ -917,10 +902,10 @@ public final class Dav1dRecon {
                                 ts.tiling.col_end >> ss_hor, ts.tiling.row_end >> ss_ver,
                                 0, f.cur.data[1 + pl], uv_off, stride,
                                 top_sb_edge, top_sb_edge_off,
-                                DC_PRED, angleOut, uv_t_dim.w, uv_t_dim.h, false,
+                                DC_PRED, angleOut, uv_t_dim.w(), uv_t_dim.h(), false,
                                 edge, edgeOff, f.bitdepth_max);
                         Dav1dIpred.cfl_pred(m, f.cur.data[1 + pl], uv_off, stride,
-                                edge, edgeOff, uv_t_dim.w * 4, uv_t_dim.h * 4,
+                                edge, edgeOff, uv_t_dim.w() * 4, uv_t_dim.h() * 4,
                                 ac, b.cfl_alpha[pl], f.bitdepth_max);
                     }
                 } else if (b.pal_sz[1] != 0) {
@@ -942,11 +927,11 @@ public final class Dav1dRecon {
                 int sub_cw4 = imin(cw4, (init_x + 16) >> ss_hor);
                 for (int pl = 0; pl < 2; pl++) {
                     for (y = init_y >> ss_ver, t.by += init_y; y < sub_ch4;
-                         y += uv_t_dim.h, t.by += uv_t_dim.h << ss_ver) {
+                         y += uv_t_dim.h(), t.by += uv_t_dim.h() << ss_ver) {
                         int dstOff = 4 * ((t.by >> ss_ver) * stride +
                                           ((t.bx + init_x) >> ss_hor));
                         for (x = init_x >> ss_hor, t.bx += init_x; x < sub_cw4;
-                             x += uv_t_dim.w, t.bx += uv_t_dim.w << ss_hor) {
+                             x += uv_t_dim.w(), t.bx += uv_t_dim.w() << ss_hor) {
                             if (!((b.uv_mode == CFL_PRED && b.cfl_alpha[pl] != 0) ||
                                   b.pal_sz[1] != 0)) {
                                 angleOut[0] = b.uv_angle;
@@ -955,10 +940,10 @@ public final class Dav1dRecon {
                                 // prepare_intra_edges() expects luma flags as input
                                 int edge_flags =
                                         (((y > (init_y >> ss_ver) || uv_sb_has_tr == 0) &&
-                                          (x + uv_t_dim.w >= sub_cw4))
+                                          (x + uv_t_dim.w() >= sub_cw4))
                                                 ? 0 : EDGE_I444_TOP_HAS_RIGHT) |
                                         ((x > (init_x >> ss_hor) ||
-                                          (uv_sb_has_bl == 0 && y + uv_t_dim.h >= sub_ch4))
+                                          (uv_sb_has_bl == 0 && y + uv_t_dim.h() >= sub_ch4))
                                                 ? 0 : EDGE_I444_LEFT_HAS_BOTTOM);
                                 short[] top_sb_edge = null;
                                 int top_sb_edge_off = 0;
@@ -976,12 +961,12 @@ public final class Dav1dRecon {
                                         ts.tiling.col_end >> ss_hor, ts.tiling.row_end >> ss_ver,
                                         edge_flags, f.cur.data[1 + pl], dstOff, stride,
                                         top_sb_edge, top_sb_edge_off,
-                                        uv_mode, angleOut, uv_t_dim.w, uv_t_dim.h,
+                                        uv_mode, angleOut, uv_t_dim.w(), uv_t_dim.h(),
                                         f.seq_hdr.intra_edge_filter != 0,
                                         edge, edgeOff, f.bitdepth_max);
                                 int angle = angleOut[0] | intra_edge_filter_flag;
                                 Dav1dIpred.intra_pred(m, f.cur.data[1 + pl], dstOff, stride,
-                                        edge, edgeOff, uv_t_dim.w * 4, uv_t_dim.h * 4,
+                                        edge, edgeOff, uv_t_dim.w() * 4, uv_t_dim.h() * 4,
                                         angle | sm_uv_fl,
                                         (4 * f.bw + ss_hor - 4 * (t.bx & ~ss_hor)) >> ss_hor,
                                         (4 * f.bh + ss_ver - 4 * (t.by & ~ss_ver)) >> ss_ver,
@@ -993,8 +978,8 @@ public final class Dav1dRecon {
                                         t.l.ccoef[pl], cby4 + y,
                                         b.uvtx, bs, b, true, 1 + pl,
                                         t.cf, txtpOut, cfCtxOut);
-                                int ctw = imin(uv_t_dim.w, (f.bw - t.bx + ss_hor) >> ss_hor);
-                                int cth = imin(uv_t_dim.h, (f.bh - t.by + ss_ver) >> ss_ver);
+                                int ctw = imin(uv_t_dim.w(), (f.bw - t.bx + ss_hor) >> ss_hor);
+                                int cth = imin(uv_t_dim.h(), (f.bh - t.by + ss_ver) >> ss_ver);
                                 byte cfCtxByte = (byte) cfCtxOut[0];
                                 Arrays.fill(t.a.ccoef[pl], cbx4 + x, cbx4 + x + ctw, cfCtxByte);
                                 Arrays.fill(t.l.ccoef[pl], cby4 + y, cby4 + y + cth, cfCtxByte);
@@ -1004,10 +989,10 @@ public final class Dav1dRecon {
                                             t.cf, 0, eob, f.bitdepth_max);
                                 }
                             } else {
-                                Arrays.fill(t.a.ccoef[pl], cbx4 + x, cbx4 + x + uv_t_dim.w, (byte) 0x40);
-                                Arrays.fill(t.l.ccoef[pl], cby4 + y, cby4 + y + uv_t_dim.h, (byte) 0x40);
+                                Arrays.fill(t.a.ccoef[pl], cbx4 + x, cbx4 + x + uv_t_dim.w(), (byte) 0x40);
+                                Arrays.fill(t.l.ccoef[pl], cby4 + y, cby4 + y + uv_t_dim.h(), (byte) 0x40);
                             }
-                            dstOff += uv_t_dim.w * 4;
+                            dstOff += uv_t_dim.w() * 4;
                         }
                         t.bx -= x << ss_hor;
                     }
@@ -1352,17 +1337,17 @@ public final class Dav1dRecon {
                 int y_off = init_y != 0 ? 1 : 0, y;
                 dstOff += f.cur.stride[0] * 4 * init_y;
                 for (y = init_y, t.by += init_y; y < imin(h4, init_y + 16);
-                     y += ytx.h, y_off++) {
+                     y += ytx.h(), y_off++) {
                     int x, x_off = init_x != 0 ? 1 : 0;
                     for (x = init_x, t.bx += init_x; x < imin(w4, init_x + 16);
-                         x += ytx.w, x_off++) {
+                         x += ytx.w(), x_off++) {
                         read_coef_tree(t, bs, b, b.max_ytx, 0, tx_split,
                                 x_off, y_off, yData, dstOff + x * 4);
-                        t.bx += ytx.w;
+                        t.bx += ytx.w();
                     }
-                    dstOff += f.cur.stride[0] * 4 * ytx.h;
+                    dstOff += f.cur.stride[0] * 4 * ytx.h();
                     t.bx -= x;
-                    t.by += ytx.h;
+                    t.by += ytx.h();
                 }
                 dstOff -= f.cur.stride[0] * 4 * y;
                 t.by -= y;
@@ -1373,18 +1358,18 @@ public final class Dav1dRecon {
                         short[] uvdst = f.cur.data[1 + pl];
                         int uvdstOff = uvdstoff + ((f.cur.stride[1] * init_y * 4) >> ss_ver);
                         for (y = init_y >> ss_ver, t.by += init_y;
-                             y < imin(ch4, (init_y + 16) >> ss_ver); y += uvtx.h) {
+                             y < imin(ch4, (init_y + 16) >> ss_ver); y += uvtx.h()) {
                             int x;
                             for (x = init_x >> ss_hor, t.bx += init_x;
-                                 x < imin(cw4, (init_x + 16) >> ss_hor); x += uvtx.w) {
+                                 x < imin(cw4, (init_x + 16) >> ss_hor); x += uvtx.w()) {
                                 txtpOut[0] = t.txtp_map[(by4 + (y << ss_ver)) * 32 +
                                                         bx4 + (x << ss_hor)] & 0xFF;
                                 int eob = decode_coefs(t, t.a.ccoef[pl], cbx4 + x,
                                         t.l.ccoef[pl], cby4 + y,
                                         b.uvtx, bs, b, false, 1 + pl,
                                         t.cf, txtpOut, cfCtxOut);
-                                int ctw = imin(uvtx.w, (f.bw - t.bx + ss_hor) >> ss_hor);
-                                int cth = imin(uvtx.h, (f.bh - t.by + ss_ver) >> ss_ver);
+                                int ctw = imin(uvtx.w(), (f.bw - t.bx + ss_hor) >> ss_hor);
+                                int cth = imin(uvtx.h(), (f.bh - t.by + ss_ver) >> ss_ver);
                                 byte cfCtxByte = (byte) cfCtxOut[0];
                                 Arrays.fill(t.a.ccoef[pl], cbx4 + x, cbx4 + x + ctw, cfCtxByte);
                                 Arrays.fill(t.l.ccoef[pl], cby4 + y, cby4 + y + cth, cfCtxByte);
@@ -1393,11 +1378,11 @@ public final class Dav1dRecon {
                                             uvdst, uvdstOff + 4 * x, f.cur.stride[1],
                                             t.cf, 0, eob, f.bitdepth_max);
                                 }
-                                t.bx += uvtx.w << ss_hor;
+                                t.bx += uvtx.w() << ss_hor;
                             }
-                            uvdstOff += f.cur.stride[1] * 4 * uvtx.h;
+                            uvdstOff += f.cur.stride[1] * 4 * uvtx.h();
                             t.bx -= x << ss_hor;
-                            t.by += uvtx.h << ss_ver;
+                            t.by += uvtx.h() << ss_ver;
                         }
                         t.by -= y << ss_ver;
                     }

@@ -72,16 +72,13 @@ public final class Dav1dCdef {
         }
         int curTmp = tmpOff;
         for (int y = 0; y < h; y++) {
-            for (int x = 0; x < x_end; x++) {
-                tmp[curTmp + x] = src[srcOff + x];
-            }
+            if (x_end >= 0) System.arraycopy(src, srcOff + 0, tmp, curTmp + 0, x_end);
             srcOff += src_stride;
             curTmp += tmp_stride;
         }
         for (int y = h; y < y_end; y++) {
-            for (int x = x_start; x < x_end; x++) {
-                tmp[curTmp + x] = bottom[bottomOff + x];
-            }
+            if (x_end - x_start >= 0)
+                System.arraycopy(bottom, bottomOff + x_start, tmp, curTmp + x_start, x_end - x_start);
             bottomOff += src_stride;
             curTmp += tmp_stride;
         }

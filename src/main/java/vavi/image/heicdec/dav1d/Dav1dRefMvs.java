@@ -397,20 +397,20 @@ public final class Dav1dRefMvs {
 
         int ref_match_count = have_col_mvs[0] + have_row_mvs[0];
         int refmv_ctx, newmv_ctx;
-        switch (nearest_match) {
-            case 0:
+        newmv_ctx = switch (nearest_match) {
+            case 0 -> {
                 refmv_ctx = imin(2, ref_match_count);
-                newmv_ctx = ref_match_count > 0 ? 1 : 0;
-                break;
-            case 1:
+                yield ref_match_count > 0 ? 1 : 0;
+            }
+            case 1 -> {
                 refmv_ctx = imin(ref_match_count * 3, 4);
-                newmv_ctx = 3 - have_newmv[0];
-                break;
-            default:
+                yield 3 - have_newmv[0];
+            }
+            default -> {
                 refmv_ctx = 5;
-                newmv_ctx = 5 - have_newmv[0];
-                break;
-        }
+                yield 5 - have_newmv[0];
+            }
+        };
 
         // sort nearest
         int len = nearest_cnt;
@@ -741,7 +741,7 @@ public final class Dav1dRefMvs {
         }
 
         rf.n_mfmvs = 0;
-        for (int i = 0; i < 7; i++) rf.rp_ref[i] = rp_ref[i];
+        System.arraycopy(rp_ref, 0, rf.rp_ref, 0, 7);
         if (frm_hdr.use_ref_frame_mvs != 0 && seq_hdr.order_hint_n_bits != 0) {
             int total = 2;
             if (rp_ref[0] != null && ref_ref_poc[0][6] != ref_poc[3]) {

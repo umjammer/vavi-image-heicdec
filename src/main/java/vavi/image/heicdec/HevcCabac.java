@@ -159,7 +159,7 @@ public class HevcCabac {
             int offsetIdx = initValue & 15;
             int mm = slopeIdx * 5 - 45;
             int nn = (offsetIdx << 3) - 16;
-            int qp = Math.max(0, Math.min(51, sliceQp));
+            int qp = Math.clamp(sliceQp, 0, 51);
             int initState = ((mm * qp) >> 4) + nn;
             if (initState < 1) initState = 1;
             if (initState > 126) initState = 126;
@@ -222,7 +222,7 @@ public class HevcCabac {
 
     public static void initContexts(CtxModel[] ctx, int sliceType, boolean cabacInitFlag, int sliceQp) {
         if (ctx == null) return;
-        int qp = Math.max(0, Math.min(51, sliceQp));
+        int qp = Math.clamp(sliceQp, 0, 51);
         int tab;
         if (sliceType == SLICE_I) {
             tab = CABAC_TAB_I;

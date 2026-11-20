@@ -7,6 +7,7 @@
 package vavi.image.heicdec.dav1d;
 
 import java.util.Arrays;
+import java.util.Objects;
 
 import static vavi.image.heicdec.dav1d.Dav1dHeaders.*;
 
@@ -210,11 +211,11 @@ public final class Dav1dDecode {
         Dav1dFrameContext f = t.f;
         int bx4 = t.bx & 31, by4 = t.by & 31;
         TxfmInfo t_dim = Dav1dTables.dav1d_txfm_dimensions[from];
-        int txw = t_dim.lw, txh = t_dim.lh;
+        int txw = t_dim.lw(), txh = t_dim.lh();
         int is_split;
 
         if (depth < 2 && from > TX_4X4) {
-            int cat = 2 * (TX_64X64 - t_dim.max) - depth;
+            int cat = 2 * (TX_64X64 - t_dim.max()) - depth;
             int a = (t.a.tx[bx4] & 0xFF) < txw ? 1 : 0;
             int l = (t.l.tx[by4] & 0xFF) < txh ? 1 : 0;
 
@@ -225,10 +226,10 @@ public final class Dav1dDecode {
             is_split = 0;
         }
 
-        if (is_split != 0 && t_dim.max > TX_8X8) {
-            int sub = t_dim.sub;
+        if (is_split != 0 && t_dim.max() > TX_8X8) {
+            int sub = t_dim.sub();
             TxfmInfo sub_t_dim = Dav1dTables.dav1d_txfm_dimensions[sub];
-            int txsw = sub_t_dim.w, txsh = sub_t_dim.h;
+            int txsw = sub_t_dim.w(), txsh = sub_t_dim.h();
 
             read_tx_tree(t, sub, depth + 1, masks, x_off * 2, y_off * 2);
             t.bx += txsw;
@@ -245,8 +246,8 @@ public final class Dav1dDecode {
             }
             t.by -= txsh;
         } else {
-            Arrays.fill(t.a.tx, bx4, bx4 + (1 << t_dim.lw), (byte) (is_split != 0 ? TX_4X4 : txw));
-            Arrays.fill(t.l.tx, by4, by4 + (1 << t_dim.lh), (byte) (is_split != 0 ? TX_4X4 : txh));
+            Arrays.fill(t.a.tx, bx4, bx4 + (1 << t_dim.lw()), (byte) (is_split != 0 ? TX_4X4 : txw));
+            Arrays.fill(t.l.tx, by4, by4 + (1 << t_dim.lh()), (byte) (is_split != 0 ? TX_4X4 : txh));
         }
     }
 
@@ -582,13 +583,13 @@ public final class Dav1dDecode {
         } else {
             int y, x, y_off, x_off;
             TxfmInfo ytx = Dav1dTables.dav1d_txfm_dimensions[b.max_ytx];
-            for (y = 0, y_off = 0; y < bh4; y += ytx.h, y_off++) {
-                for (x = 0, x_off = 0; x < bw4; x += ytx.w, x_off++) {
+            for (y = 0, y_off = 0; y < bh4; y += ytx.h(), y_off++) {
+                for (x = 0, x_off = 0; x < bw4; x += ytx.w(), x_off++) {
                     read_tx_tree(t, b.max_ytx, 0, tx_split, x_off, y_off);
-                    t.bx += ytx.w;
+                    t.bx += ytx.w();
                 }
                 t.bx -= x;
-                t.by += ytx.h;
+                t.by += ytx.h();
             }
             t.by -= y;
             b.uvtx = Dav1dTables.dav1d_max_txfm_size_for_bs[bs][f.cur.p.layout];
@@ -972,12 +973,12 @@ public final class Dav1dDecode {
                 b.tx = Dav1dTables.dav1d_max_txfm_size_for_bs[bs][0];
                 b.uvtx = Dav1dTables.dav1d_max_txfm_size_for_bs[bs][f.cur.p.layout];
                 t_dim = Dav1dTables.dav1d_txfm_dimensions[b.tx];
-                if (f.frame_hdr.txfm_mode == DAV1D_TX_SWITCHABLE && t_dim.max > TX_4X4) {
+                if (f.frame_hdr.txfm_mode == DAV1D_TX_SWITCHABLE && t_dim.max() > TX_4X4) {
                     int tctx = Dav1dEnv.get_tx_ctx(t.a, t.l, t_dim, by4, bx4);
-                    int[] tx_cdf = ts.cdf.m.txsz[t_dim.max - 1][tctx];
-                    int depth = Dav1dMsac.dav1d_msac_decode_symbol_adapt4(ts.msac, tx_cdf, imin(t_dim.max, 2));
+                    int[] tx_cdf = ts.cdf.m.txsz[t_dim.max() - 1][tctx];
+                    int depth = Dav1dMsac.dav1d_msac_decode_symbol_adapt4(ts.msac, tx_cdf, imin(t_dim.max(), 2));
                     while (depth-- > 0) {
-                        b.tx = t_dim.sub;
+                        b.tx = t_dim.sub();
                         t_dim = Dav1dTables.dav1d_txfm_dimensions[b.tx];
                     }
                 }
@@ -1002,7 +1003,7 @@ public final class Dav1dDecode {
                 BlockContext edge = i == 0 ? t.a : t.l;
                 int off = i == 0 ? bx4 : by4;
                 int len = 1 << b_dim[2 + i];
-                byte t_lsz = (byte) (i == 0 ? t_dim.lw : t_dim.lh);
+                byte t_lsz = (byte) (i == 0 ? t_dim.lw() : t_dim.lh());
                 Arrays.fill(edge.tx_intra, off, off + len, t_lsz);
                 Arrays.fill(edge.tx, off, off + len, t_lsz);
                 Arrays.fill(edge.mode, off, off + len, y_mode_nofilt);
@@ -2382,11 +2383,8 @@ public final class Dav1dDecode {
             }
             if (f.frame_hdr.segmentation.update_map != 0) {
                 f.cur_segmap = new byte[f.b4_stride * 32 * f.sb128h];
-            } else if (f.prev_segmap != null) {
-                f.cur_segmap = f.prev_segmap;
-            } else {
-                f.cur_segmap = new byte[f.b4_stride * 32 * f.sb128h];
-            }
+            } else
+                f.cur_segmap = Objects.requireNonNullElseGet(f.prev_segmap, () -> new byte[f.b4_stride * 32 * f.sb128h]);
         } else {
             f.cur_segmap = null;
             f.prev_segmap = null;

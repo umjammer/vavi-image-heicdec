@@ -30,8 +30,8 @@ public final class Dav1dQm {
             for (int qm = 0; qm < 15; qm++) {
                 for (int p = 0; p < 2; p++) {
                     for (int tx = 0; tx < N_RECT_TX_SIZES; tx++) {
-                        int w = imin(Dav1dTables.dav1d_txfm_dimensions[tx].w, 8) * 4;
-                        int h = imin(Dav1dTables.dav1d_txfm_dimensions[tx].h, 8) * 4;
+                        int w = imin(Dav1dTables.dav1d_txfm_dimensions[tx].w(), 8) * 4;
+                        int h = imin(Dav1dTables.dav1d_txfm_dimensions[tx].h(), 8) * 4;
                         byte[] buf = new byte[w * h];
                         in.readFully(buf);
                         dav1d_qm_tbl[qm][p][tx] = buf;

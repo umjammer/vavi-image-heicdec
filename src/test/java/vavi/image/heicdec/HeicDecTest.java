@@ -26,6 +26,7 @@ import org.junit.jupiter.api.condition.EnabledIf;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -291,7 +292,7 @@ class HeicDecTest {
                     .sorted()
                     .toList();
         }
-        assertTrue(!files.isEmpty());
+        assertFalse(files.isEmpty());
 
         List<String> failures = new ArrayList<>();
         int passed = 0;

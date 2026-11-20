@@ -406,15 +406,15 @@ public final class Dav1dHeaders {
     }
 
     public static int iclip(int v, int min, int max) {
-        return v < min ? min : (v > max ? max : v);
+        return v < min ? min : (Math.min(v, max));
     }
 
     public static int iclip_u8(int v) {
-        return v < 0 ? 0 : (v > 255 ? 255 : v);
+        return v < 0 ? 0 : (Math.min(v, 255));
     }
 
     public static int iclip_pixel(int v, int bitdepthMax) {
-        return v < 0 ? 0 : (v > bitdepthMax ? bitdepthMax : v);
+        return v < 0 ? 0 : (Math.min(v, bitdepthMax));
     }
 
     public static int bitdepth_from_max(int bitdepthMax) {
@@ -1215,19 +1215,8 @@ public final class Dav1dHeaders {
         public final byte[] pal_sz = new byte[32];
     }
 
-    public static final class TxfmInfo {
-        public final int w, h, lw, lh, min, max, sub, ctx;
+    public record TxfmInfo(int w, int h, int lw, int lh, int min, int max, int sub, int ctx) {
 
-        public TxfmInfo(int w, int h, int lw, int lh, int min, int max, int sub, int ctx) {
-            this.w = w;
-            this.h = h;
-            this.lw = lw;
-            this.lh = lh;
-            this.min = min;
-            this.max = max;
-            this.sub = sub;
-            this.ctx = ctx;
-        }
     }
 
     // ---- Loop filter & Loop restoration structs ----

@@ -27,8 +27,7 @@ public final class HevcInter {
 
     private static int clipI(int v, int lo, int hi) {
         if (v < lo) return lo;
-        if (v > hi) return hi;
-        return v;
+        return Math.min(v, hi);
     }
 
     private static short clipSampleI64(long v, int maxVal) {

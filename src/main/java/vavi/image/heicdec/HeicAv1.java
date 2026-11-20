@@ -41,14 +41,13 @@ public final class HeicAv1 {
         int bd = pic.p.bpc;
         if (w <= 0 || h <= 0) return -1;
 
-        int chroma;
-        switch (pic.p.layout) {
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I400: chroma = 0; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I420: chroma = 1; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I422: chroma = 2; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I444: chroma = 3; break;
-            default: chroma = 1; break;
-        }
+        int chroma = switch (pic.p.layout) {
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I400 -> 0;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I420 -> 1;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I422 -> 2;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I444 -> 3;
+            default -> 1;
+        };
         if (ctx.frameAlloc(out, w, h, bd, chroma) != 0) return -1;
 
         out.fullRange = pic.seq_hdr != null && pic.seq_hdr.color_range != 0;

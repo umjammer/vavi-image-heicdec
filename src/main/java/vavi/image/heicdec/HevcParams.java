@@ -509,12 +509,9 @@ public class HevcParams {
         byte[] used = new byte[Heic.MAX_REF_PICS + 1];
         byte[] useDelta = new byte[Heic.MAX_REF_PICS + 1];
         Arrays.fill(useDelta, (byte) 1);
-        for (int j = 0; j < ref.numNegativePics; j++) {
-            refDelta[j] = ref.deltaPocS0[j];
-        }
-        for (int j = 0; j < ref.numPositivePics; j++) {
-            refDelta[ref.numNegativePics + j] = ref.deltaPocS1[j];
-        }
+        if (ref.numNegativePics >= 0) System.arraycopy(ref.deltaPocS0, 0, refDelta, 0, ref.numNegativePics);
+        if (ref.numPositivePics >= 0)
+            System.arraycopy(ref.deltaPocS1, 0, refDelta, ref.numNegativePics + 0, ref.numPositivePics);
         for (int j = 0; j <= refCount; j++) {
             used[j] = (byte) bs.bit();
             if (used[j] == 0) useDelta[j] = (byte) bs.bit();

@@ -116,15 +116,15 @@ public final class Dav1dItx {
             return;
         }
 
-        final int[] info = TX_INFO[tx];
-        final int w = info[0];
-        final int h = info[1];
-        final int lw = info[2];
-        final int lh = info[3];
-        final int shift = info[4];
+        int[] info = TX_INFO[tx];
+        int w = info[0];
+        int h = info[1];
+        int lw = info[2];
+        int lh = info[3];
+        int shift = info[4];
 
-        final boolean is_rect2 = (w * 2 == h) || (h * 2 == w);
-        final int rnd = (1 << shift) >> 1;
+        boolean is_rect2 = (w * 2 == h) || (h * 2 == w);
+        int rnd = (1 << shift) >> 1;
 
         // DC-only fast path (txtp == DCT_DCT && eob == 0)
         if (eob == 0 && txtp == DCT_DCT) {
@@ -139,13 +139,13 @@ public final class Dav1dItx {
             return;
         }
 
-        final int[] txtps = TX1D_TYPES[txtp];
-        final int firstType = txtps[0];
-        final int secondType = txtps[1];
-        final int sh = imin(h, 32);
-        final int sw = imin(w, 32);
+        int[] txtps = TX1D_TYPES[txtp];
+        int firstType = txtps[0];
+        int secondType = txtps[1];
+        int sh = imin(h, 32);
+        int sw = imin(w, 32);
 
-        final int row_clip_min, col_clip_min;
+        int row_clip_min, col_clip_min;
         if (bitdepth_max == 255) {
             row_clip_min = Short.MIN_VALUE;
             col_clip_min = Short.MIN_VALUE;
@@ -153,13 +153,13 @@ public final class Dav1dItx {
             row_clip_min = (~bitdepth_max) << 7;
             col_clip_min = (~bitdepth_max) << 5;
         }
-        final int row_clip_max = ~row_clip_min;
-        final int col_clip_max = ~col_clip_min;
+        int row_clip_max = ~row_clip_min;
+        int col_clip_max = ~col_clip_min;
 
-        final int[] tmp = TMP_BUF.get();
+        int[] tmp = TMP_BUF.get();
 
         // Determine upper bound on non-zero rows in first 1D transform
-        final int last_nonzero_col;
+        int last_nonzero_col;
         if (secondType == TX1D_IDENTITY && firstType != TX1D_IDENTITY) {
             last_nonzero_col = imin(sh - 1, eob);
         } else if (firstType == TX1D_IDENTITY && secondType != TX1D_IDENTITY) {
@@ -200,13 +200,13 @@ public final class Dav1dItx {
         Arrays.fill(cf, cfOff, cfOff + sw * sh, 0);
 
         // Intermediate shift + clip
-        final int n = w * sh;
+        int n = w * sh;
         int i = 0;
-        final int upper = INT_SPECIES.loopBound(n);
+        int upper = INT_SPECIES.loopBound(n);
         if (upper > 0) {
-            final IntVector rndV = IntVector.broadcast(INT_SPECIES, rnd);
-            final IntVector minV = IntVector.broadcast(INT_SPECIES, col_clip_min);
-            final IntVector maxV = IntVector.broadcast(INT_SPECIES, col_clip_max);
+            IntVector rndV = IntVector.broadcast(INT_SPECIES, rnd);
+            IntVector minV = IntVector.broadcast(INT_SPECIES, col_clip_min);
+            IntVector maxV = IntVector.broadcast(INT_SPECIES, col_clip_max);
             for (; i < upper; i += INT_SPECIES.length()) {
                 IntVector v = IntVector.fromArray(INT_SPECIES, tmp, i);
                 v.add(rndV).lanewise(VectorOperators.ASHR, shift)
@@ -230,11 +230,11 @@ public final class Dav1dItx {
     private static void add_dc_clip(short[] dst, int dstOff, int stride,
                                     int w, int h, int dc, int bitdepth_max) {
         if (SHORT_SPECIES != null && w >= INT_SPECIES.length()) {
-            final int vlen = INT_SPECIES.length();
-            final int upper = INT_SPECIES.loopBound(w);
-            final IntVector dcV = IntVector.broadcast(INT_SPECIES, dc);
-            final IntVector zeroV = IntVector.zero(INT_SPECIES);
-            final IntVector maxV = IntVector.broadcast(INT_SPECIES, bitdepth_max);
+            int vlen = INT_SPECIES.length();
+            int upper = INT_SPECIES.loopBound(w);
+            IntVector dcV = IntVector.broadcast(INT_SPECIES, dc);
+            IntVector zeroV = IntVector.zero(INT_SPECIES);
+            IntVector maxV = IntVector.broadcast(INT_SPECIES, bitdepth_max);
             for (int y = 0, rowOff = dstOff; y < h; y++, rowOff += stride) {
                 int x = 0;
                 for (; x < upper; x += vlen) {
@@ -260,11 +260,11 @@ public final class Dav1dItx {
     private static void add_tmp_clip(short[] dst, int dstOff, int stride,
                                      int[] tmp, int w, int h, int bitdepth_max) {
         if (SHORT_SPECIES != null && w >= INT_SPECIES.length()) {
-            final int vlen = INT_SPECIES.length();
-            final int upper = INT_SPECIES.loopBound(w);
-            final IntVector eightV = IntVector.broadcast(INT_SPECIES, 8);
-            final IntVector zeroV = IntVector.zero(INT_SPECIES);
-            final IntVector maxV = IntVector.broadcast(INT_SPECIES, bitdepth_max);
+            int vlen = INT_SPECIES.length();
+            int upper = INT_SPECIES.loopBound(w);
+            IntVector eightV = IntVector.broadcast(INT_SPECIES, 8);
+            IntVector zeroV = IntVector.zero(INT_SPECIES);
+            IntVector maxV = IntVector.broadcast(INT_SPECIES, bitdepth_max);
             for (int y = 0, rowOff = dstOff, cOff = 0; y < h; y++, rowOff += stride, cOff += w) {
                 int x = 0;
                 for (; x < upper; x += vlen) {
@@ -293,7 +293,7 @@ public final class Dav1dItx {
 
     private static void inv_txfm_add_wht_wht_4x4(short[] dst, int dstOff, int stride,
                                                  int[] cf, int cfOff, int bitdepth_max) {
-        final int[] tmp = TMP_BUF.get();
+        int[] tmp = TMP_BUF.get();
         for (int y = 0, cOff = 0; y < 4; y++, cOff += 4) {
             for (int x = 0; x < 4; x++) {
                 tmp[cOff + x] = cf[cfOff + y + x * 4] >> 2;
@@ -355,7 +355,7 @@ public final class Dav1dItx {
 
     private static void inv_dct4_1d_internal(int[] c, int off, int stride,
                                              int min, int max, boolean tx64) {
-        final int in0 = c[off], in1 = c[off + stride];
+        int in0 = c[off], in1 = c[off + stride];
 
         int t0, t1, t2, t3;
         if (tx64) {
@@ -363,7 +363,7 @@ public final class Dav1dItx {
             t2 = (in1 * 1567 + 2048) >> 12;
             t3 = (in1 * 3784 + 2048) >> 12;
         } else {
-            final int in2 = c[off + 2 * stride], in3 = c[off + 3 * stride];
+            int in2 = c[off + 2 * stride], in3 = c[off + 3 * stride];
 
             t0 = ((in0 + in2) * 181 + 128) >> 8;
             t1 = ((in0 - in2) * 181 + 128) >> 8;
@@ -381,7 +381,7 @@ public final class Dav1dItx {
                                              int min, int max, boolean tx64) {
         inv_dct4_1d_internal(c, off, stride << 1, min, max, tx64);
 
-        final int in1 = c[off + stride], in3 = c[off + 3 * stride];
+        int in1 = c[off + stride], in3 = c[off + 3 * stride];
 
         int t4a, t5a, t6a, t7a;
         if (tx64) {
@@ -390,7 +390,7 @@ public final class Dav1dItx {
             t6a = (in3 *  3406 + 2048) >> 12;
             t7a = (in1 *  4017 + 2048) >> 12;
         } else {
-            final int in5 = c[off + 5 * stride], in7 = c[off + 7 * stride];
+            int in5 = c[off + 5 * stride], in7 = c[off + 7 * stride];
 
             t4a = ((in1 *   799         - in7 * (4017 - 4096) + 2048) >> 12) - in7;
             t5a =  (in5 *  1703         - in3 *  1138         + 1024) >> 11;
@@ -398,18 +398,18 @@ public final class Dav1dItx {
             t7a = ((in1 * (4017 - 4096) + in7 *   799         + 2048) >> 12) + in1;
         }
 
-        final int t4  = iclip(t4a + t5a, min, max);
+        int t4  = iclip(t4a + t5a, min, max);
                   t5a = iclip(t4a - t5a, min, max);
-        final int t7  = iclip(t7a + t6a, min, max);
+        int t7  = iclip(t7a + t6a, min, max);
                   t6a = iclip(t7a - t6a, min, max);
 
-        final int t5  = ((t6a - t5a) * 181 + 128) >> 8;
-        final int t6  = ((t6a + t5a) * 181 + 128) >> 8;
+        int t5  = ((t6a - t5a) * 181 + 128) >> 8;
+        int t6  = ((t6a + t5a) * 181 + 128) >> 8;
 
-        final int t0 = c[off];
-        final int t1 = c[off + 2 * stride];
-        final int t2 = c[off + 4 * stride];
-        final int t3 = c[off + 6 * stride];
+        int t0 = c[off];
+        int t1 = c[off + 2 * stride];
+        int t2 = c[off + 4 * stride];
+        int t3 = c[off + 6 * stride];
 
         c[off]              = iclip(t0 + t7, min, max);
         c[off +     stride] = iclip(t1 + t6, min, max);
@@ -425,8 +425,8 @@ public final class Dav1dItx {
                                               int min, int max, boolean tx64) {
         inv_dct8_1d_internal(c, off, stride << 1, min, max, tx64);
 
-        final int in1 = c[off + stride],     in3 = c[off + 3 * stride];
-        final int in5 = c[off + 5 * stride], in7 = c[off + 7 * stride];
+        int in1 = c[off + stride],     in3 = c[off + 3 * stride];
+        int in5 = c[off + 5 * stride], in7 = c[off + 7 * stride];
 
         int t8a, t9a, t10a, t11a, t12a, t13a, t14a, t15a;
         if (tx64) {
@@ -439,8 +439,8 @@ public final class Dav1dItx {
             t14a = (in7 *  3166 + 2048) >> 12;
             t15a = (in1 *  4076 + 2048) >> 12;
         } else {
-            final int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
-            final int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
+            int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
+            int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
 
             t8a  = ((in1  *   401         - in15 * (4076 - 4096) + 2048) >> 12) - in15;
             t9a  =  (in9  *  1583         - in7  *  1299         + 1024) >> 11;
@@ -480,14 +480,14 @@ public final class Dav1dItx {
         t11  = ((t12a - t11a) * 181 + 128) >> 8;
         t12  = ((t12a + t11a) * 181 + 128) >> 8;
 
-        final int t0 = c[off];
-        final int t1 = c[off +  2 * stride];
-        final int t2 = c[off +  4 * stride];
-        final int t3 = c[off +  6 * stride];
-        final int t4 = c[off +  8 * stride];
-        final int t5 = c[off + 10 * stride];
-        final int t6 = c[off + 12 * stride];
-        final int t7 = c[off + 14 * stride];
+        int t0 = c[off];
+        int t1 = c[off +  2 * stride];
+        int t2 = c[off +  4 * stride];
+        int t3 = c[off +  6 * stride];
+        int t4 = c[off +  8 * stride];
+        int t5 = c[off + 10 * stride];
+        int t6 = c[off + 12 * stride];
+        int t7 = c[off + 14 * stride];
 
         c[off]               = iclip(t0 + t15a, min, max);
         c[off +      stride] = iclip(t1 + t14,  min, max);
@@ -511,10 +511,10 @@ public final class Dav1dItx {
                                               int min, int max, boolean tx64) {
         inv_dct16_1d_internal(c, off, stride << 1, min, max, tx64);
 
-        final int in1  = c[off +  1 * stride], in3  = c[off +  3 * stride];
-        final int in5  = c[off +  5 * stride], in7  = c[off +  7 * stride];
-        final int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
-        final int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
+        int in1  = c[off +  1 * stride], in3  = c[off +  3 * stride];
+        int in5  = c[off +  5 * stride], in7  = c[off +  7 * stride];
+        int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
+        int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
 
         int t16a, t17a, t18a, t19a, t20a, t21a, t22a, t23a;
         int t24a, t25a, t26a, t27a, t28a, t29a, t30a, t31a;
@@ -536,10 +536,10 @@ public final class Dav1dItx {
             t30a = (in15 *  3035 + 2048) >> 12;
             t31a = (in1  *  4091 + 2048) >> 12;
         } else {
-            final int in17 = c[off + 17 * stride], in19 = c[off + 19 * stride];
-            final int in21 = c[off + 21 * stride], in23 = c[off + 23 * stride];
-            final int in25 = c[off + 25 * stride], in27 = c[off + 27 * stride];
-            final int in29 = c[off + 29 * stride], in31 = c[off + 31 * stride];
+            int in17 = c[off + 17 * stride], in19 = c[off + 19 * stride];
+            int in21 = c[off + 21 * stride], in23 = c[off + 23 * stride];
+            int in25 = c[off + 25 * stride], in27 = c[off + 27 * stride];
+            int in29 = c[off + 29 * stride], in31 = c[off + 31 * stride];
 
             t16a = ((in1  *   201         - in31 * (4091 - 4096) + 2048) >> 12) - in31;
             t17a = ((in17 * (3035 - 4096) - in15 *  2751         + 2048) >> 12) + in17;
@@ -637,22 +637,22 @@ public final class Dav1dItx {
         t23a = ((t24  - t23 ) * 181 + 128) >> 8;
         t24a = ((t24  + t23 ) * 181 + 128) >> 8;
 
-        final int t0  = c[off];
-        final int t1  = c[off +  2 * stride];
-        final int t2  = c[off +  4 * stride];
-        final int t3  = c[off +  6 * stride];
-        final int t4  = c[off +  8 * stride];
-        final int t5  = c[off + 10 * stride];
-        final int t6  = c[off + 12 * stride];
-        final int t7  = c[off + 14 * stride];
-        final int t8  = c[off + 16 * stride];
-        final int t9  = c[off + 18 * stride];
-        final int t10 = c[off + 20 * stride];
-        final int t11 = c[off + 22 * stride];
-        final int t12 = c[off + 24 * stride];
-        final int t13 = c[off + 26 * stride];
-        final int t14 = c[off + 28 * stride];
-        final int t15 = c[off + 30 * stride];
+        int t0  = c[off];
+        int t1  = c[off +  2 * stride];
+        int t2  = c[off +  4 * stride];
+        int t3  = c[off +  6 * stride];
+        int t4  = c[off +  8 * stride];
+        int t5  = c[off + 10 * stride];
+        int t6  = c[off + 12 * stride];
+        int t7  = c[off + 14 * stride];
+        int t8  = c[off + 16 * stride];
+        int t9  = c[off + 18 * stride];
+        int t10 = c[off + 20 * stride];
+        int t11 = c[off + 22 * stride];
+        int t12 = c[off + 24 * stride];
+        int t13 = c[off + 26 * stride];
+        int t14 = c[off + 28 * stride];
+        int t15 = c[off + 30 * stride];
 
         c[off]               = iclip(t0  + t31,  min, max);
         c[off +      stride] = iclip(t1  + t30a, min, max);
@@ -691,14 +691,14 @@ public final class Dav1dItx {
     private static void inv_dct64_1d(int[] c, int off, int stride, int min, int max) {
         inv_dct32_1d_internal(c, off, stride << 1, min, max, true);
 
-        final int in1  = c[off +  1 * stride], in3  = c[off +  3 * stride];
-        final int in5  = c[off +  5 * stride], in7  = c[off +  7 * stride];
-        final int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
-        final int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
-        final int in17 = c[off + 17 * stride], in19 = c[off + 19 * stride];
-        final int in21 = c[off + 21 * stride], in23 = c[off + 23 * stride];
-        final int in25 = c[off + 25 * stride], in27 = c[off + 27 * stride];
-        final int in29 = c[off + 29 * stride], in31 = c[off + 31 * stride];
+        int in1  = c[off +  1 * stride], in3  = c[off +  3 * stride];
+        int in5  = c[off +  5 * stride], in7  = c[off +  7 * stride];
+        int in9  = c[off +  9 * stride], in11 = c[off + 11 * stride];
+        int in13 = c[off + 13 * stride], in15 = c[off + 15 * stride];
+        int in17 = c[off + 17 * stride], in19 = c[off + 19 * stride];
+        int in21 = c[off + 21 * stride], in23 = c[off + 23 * stride];
+        int in25 = c[off + 25 * stride], in27 = c[off + 27 * stride];
+        int in29 = c[off + 29 * stride], in31 = c[off + 31 * stride];
 
         int t32a = (in1  *   101 + 2048) >> 12;
         int t33a = (in31 * -2824 + 2048) >> 12;
@@ -933,38 +933,38 @@ public final class Dav1dItx {
         t54  = ((t41a + t54a) * 181 + 128) >> 8;
         t55a = ((t40  + t55 ) * 181 + 128) >> 8;
 
-        final int t0  = c[off];
-        final int t1  = c[off +  2 * stride];
-        final int t2  = c[off +  4 * stride];
-        final int t3  = c[off +  6 * stride];
-        final int t4  = c[off +  8 * stride];
-        final int t5  = c[off + 10 * stride];
-        final int t6  = c[off + 12 * stride];
-        final int t7  = c[off + 14 * stride];
-        final int t8  = c[off + 16 * stride];
-        final int t9  = c[off + 18 * stride];
-        final int t10 = c[off + 20 * stride];
-        final int t11 = c[off + 22 * stride];
-        final int t12 = c[off + 24 * stride];
-        final int t13 = c[off + 26 * stride];
-        final int t14 = c[off + 28 * stride];
-        final int t15 = c[off + 30 * stride];
-        final int t16 = c[off + 32 * stride];
-        final int t17 = c[off + 34 * stride];
-        final int t18 = c[off + 36 * stride];
-        final int t19 = c[off + 38 * stride];
-        final int t20 = c[off + 40 * stride];
-        final int t21 = c[off + 42 * stride];
-        final int t22 = c[off + 44 * stride];
-        final int t23 = c[off + 46 * stride];
-        final int t24 = c[off + 48 * stride];
-        final int t25 = c[off + 50 * stride];
-        final int t26 = c[off + 52 * stride];
-        final int t27 = c[off + 54 * stride];
-        final int t28 = c[off + 56 * stride];
-        final int t29 = c[off + 58 * stride];
-        final int t30 = c[off + 60 * stride];
-        final int t31 = c[off + 62 * stride];
+        int t0  = c[off];
+        int t1  = c[off +  2 * stride];
+        int t2  = c[off +  4 * stride];
+        int t3  = c[off +  6 * stride];
+        int t4  = c[off +  8 * stride];
+        int t5  = c[off + 10 * stride];
+        int t6  = c[off + 12 * stride];
+        int t7  = c[off + 14 * stride];
+        int t8  = c[off + 16 * stride];
+        int t9  = c[off + 18 * stride];
+        int t10 = c[off + 20 * stride];
+        int t11 = c[off + 22 * stride];
+        int t12 = c[off + 24 * stride];
+        int t13 = c[off + 26 * stride];
+        int t14 = c[off + 28 * stride];
+        int t15 = c[off + 30 * stride];
+        int t16 = c[off + 32 * stride];
+        int t17 = c[off + 34 * stride];
+        int t18 = c[off + 36 * stride];
+        int t19 = c[off + 38 * stride];
+        int t20 = c[off + 40 * stride];
+        int t21 = c[off + 42 * stride];
+        int t22 = c[off + 44 * stride];
+        int t23 = c[off + 46 * stride];
+        int t24 = c[off + 48 * stride];
+        int t25 = c[off + 50 * stride];
+        int t26 = c[off + 52 * stride];
+        int t27 = c[off + 54 * stride];
+        int t28 = c[off + 56 * stride];
+        int t29 = c[off + 58 * stride];
+        int t30 = c[off + 60 * stride];
+        int t31 = c[off + 62 * stride];
 
         c[off]               = iclip(t0  + t63a, min, max);
         c[off +      stride] = iclip(t1  + t62,  min, max);
@@ -1034,8 +1034,8 @@ public final class Dav1dItx {
 
     private static void inv_adst4_1d_internal(int[] c, int inOff, int inS,
                                               int outOff, int outS) {
-        final int in0 = c[inOff],            in1 = c[inOff + inS];
-        final int in2 = c[inOff + 2 * inS],  in3 = c[inOff + 3 * inS];
+        int in0 = c[inOff],            in1 = c[inOff + inS];
+        int in2 = c[inOff + 2 * inS],  in3 = c[inOff + 3 * inS];
 
         c[outOff]            = (( 1321         * in0 + (3803 - 4096) * in2 +
                                  (2482 - 4096) * in3 + (3344 - 4096) * in1 + 2048) >> 12) +
@@ -1052,26 +1052,26 @@ public final class Dav1dItx {
     private static void inv_adst8_1d_internal(int[] c, int inOff, int inS,
                                               int min, int max,
                                               int outOff, int outS) {
-        final int in0 = c[inOff],           in1 = c[inOff +     inS];
-        final int in2 = c[inOff + 2 * inS], in3 = c[inOff + 3 * inS];
-        final int in4 = c[inOff + 4 * inS], in5 = c[inOff + 5 * inS];
-        final int in6 = c[inOff + 6 * inS], in7 = c[inOff + 7 * inS];
+        int in0 = c[inOff],           in1 = c[inOff +     inS];
+        int in2 = c[inOff + 2 * inS], in3 = c[inOff + 3 * inS];
+        int in4 = c[inOff + 4 * inS], in5 = c[inOff + 5 * inS];
+        int in6 = c[inOff + 6 * inS], in7 = c[inOff + 7 * inS];
 
-        final int t0a = (((4076 - 4096) * in7 +   401         * in0 + 2048) >> 12) + in7;
-        final int t1a = ((  401         * in7 - (4076 - 4096) * in0 + 2048) >> 12) - in0;
-        final int t2a = (((3612 - 4096) * in5 +  1931         * in2 + 2048) >> 12) + in5;
-        final int t3a = (( 1931         * in5 - (3612 - 4096) * in2 + 2048) >> 12) - in2;
+        int t0a = (((4076 - 4096) * in7 +   401         * in0 + 2048) >> 12) + in7;
+        int t1a = ((  401         * in7 - (4076 - 4096) * in0 + 2048) >> 12) - in0;
+        int t2a = (((3612 - 4096) * in5 +  1931         * in2 + 2048) >> 12) + in5;
+        int t3a = (( 1931         * in5 - (3612 - 4096) * in2 + 2048) >> 12) - in2;
               int t4a =  ( 1299         * in3 +  1583         * in4 + 1024) >> 11;
               int t5a =  ( 1583         * in3 -  1299         * in4 + 1024) >> 11;
               int t6a = (( 1189         * in1 + (3920 - 4096) * in6 + 2048) >> 12) + in6;
               int t7a = (((3920 - 4096) * in1 -  1189         * in6 + 2048) >> 12) + in1;
 
-        final int t0 = iclip(t0a + t4a, min, max);
-        final int t1 = iclip(t1a + t5a, min, max);
+        int t0 = iclip(t0a + t4a, min, max);
+        int t1 = iclip(t1a + t5a, min, max);
               int t2 = iclip(t2a + t6a, min, max);
               int t3 = iclip(t3a + t7a, min, max);
-        final int t4 = iclip(t0a - t4a, min, max);
-        final int t5 = iclip(t1a - t5a, min, max);
+        int t4 = iclip(t0a - t4a, min, max);
+        int t5 = iclip(t1a - t5a, min, max);
               int t6 = iclip(t2a - t6a, min, max);
               int t7 = iclip(t3a - t7a, min, max);
 
@@ -1098,14 +1098,14 @@ public final class Dav1dItx {
     private static void inv_adst16_1d_internal(int[] c, int inOff, int inS,
                                                int min, int max,
                                                int outOff, int outS) {
-        final int in0  = c[inOff],            in1  = c[inOff +      inS];
-        final int in2  = c[inOff +  2 * inS], in3  = c[inOff +  3 * inS];
-        final int in4  = c[inOff +  4 * inS], in5  = c[inOff +  5 * inS];
-        final int in6  = c[inOff +  6 * inS], in7  = c[inOff +  7 * inS];
-        final int in8  = c[inOff +  8 * inS], in9  = c[inOff +  9 * inS];
-        final int in10 = c[inOff + 10 * inS], in11 = c[inOff + 11 * inS];
-        final int in12 = c[inOff + 12 * inS], in13 = c[inOff + 13 * inS];
-        final int in14 = c[inOff + 14 * inS], in15 = c[inOff + 15 * inS];
+        int in0  = c[inOff],            in1  = c[inOff +      inS];
+        int in2  = c[inOff +  2 * inS], in3  = c[inOff +  3 * inS];
+        int in4  = c[inOff +  4 * inS], in5  = c[inOff +  5 * inS];
+        int in6  = c[inOff +  6 * inS], in7  = c[inOff +  7 * inS];
+        int in8  = c[inOff +  8 * inS], in9  = c[inOff +  9 * inS];
+        int in10 = c[inOff + 10 * inS], in11 = c[inOff + 11 * inS];
+        int in12 = c[inOff + 12 * inS], in13 = c[inOff + 13 * inS];
+        int in14 = c[inOff + 14 * inS], in15 = c[inOff + 15 * inS];
 
         int t0  = ((in15 * (4091 - 4096) + in0  *   201         + 2048) >> 12) + in15;
         int t1  = ((in15 *   201         - in0  * (4091 - 4096) + 2048) >> 12) - in0;
@@ -1205,7 +1205,7 @@ public final class Dav1dItx {
 
     private static void inv_identity4_1d(int[] c, int off, int stride) {
         for (int i = 0; i < 4; i++) {
-            final int in = c[off + stride * i];
+            int in = c[off + stride * i];
             c[off + stride * i] = in + ((in * 1697 + 2048) >> 12);
         }
     }
@@ -1218,7 +1218,7 @@ public final class Dav1dItx {
 
     private static void inv_identity16_1d(int[] c, int off, int stride) {
         for (int i = 0; i < 16; i++) {
-            final int in = c[off + stride * i];
+            int in = c[off + stride * i];
             c[off + stride * i] = 2 * in + ((in * 1697 + 1024) >> 11);
         }
     }
@@ -1230,14 +1230,14 @@ public final class Dav1dItx {
     }
 
     public static void dav1d_inv_wht4_1d(int[] c, int off, int stride) {
-        final int in0 = c[off],              in1 = c[off +     stride];
-        final int in2 = c[off + 2 * stride], in3 = c[off + 3 * stride];
+        int in0 = c[off],              in1 = c[off +     stride];
+        int in2 = c[off + 2 * stride], in3 = c[off + 3 * stride];
 
-        final int t0 = in0 + in1;
-        final int t2 = in2 - in3;
-        final int t4 = (t0 - t2) >> 1;
-        final int t3 = t4 - in3;
-        final int t1 = t4 - in1;
+        int t0 = in0 + in1;
+        int t2 = in2 - in3;
+        int t4 = (t0 - t2) >> 1;
+        int t3 = t4 - in3;
+        int t1 = t4 - in1;
 
         c[off]              = t0 - t3;
         c[off +     stride] = t3;

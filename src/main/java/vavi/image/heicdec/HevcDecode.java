@@ -335,10 +335,10 @@ public final class HevcDecode {
         if (nals == null) return -1;
         int nNals = nals.length;
 
-        for (int i = 0; i < nNals; i++) {
-            if (nals[i].type == HevcBitstream.NAL_PPS) {
+        for (HevcBitstream.Nal nal : nals) {
+            if (nal.type == HevcBitstream.NAL_PPS) {
                 HevcParams.Pps tmp = new HevcParams.Pps();
-                if (HevcParams.parsePps(ctx, nals[i].payload, nals[i].payloadLen, tmp) == 0) {
+                if (HevcParams.parsePps(ctx, nal.payload, nal.payloadLen, tmp) == 0) {
                     if (tmp.ppsPicParameterSetId < HEIC_PARAM_MAX_PPS) {
                         int id = tmp.ppsPicParameterSetId;
                         pc.ppsSet[id] = tmp;
@@ -349,10 +349,10 @@ public final class HevcDecode {
                     }
                 }
                 pc.hvcc = null;
-            } else if (nals[i].type == HevcBitstream.NAL_SPS) {
+            } else if (nal.type == HevcBitstream.NAL_SPS) {
                 HevcParams.Sps tmp = new HevcParams.Sps();
-                if (HevcParams.parseSps(ctx, nals[i].payload, nals[i].payloadLen, tmp) == 0
-                    && tmp.spsSeqParameterSetId < HEIC_PARAM_MAX_SPS) {
+                if (HevcParams.parseSps(ctx, nal.payload, nal.payloadLen, tmp) == 0
+                        && tmp.spsSeqParameterSetId < HEIC_PARAM_MAX_SPS) {
                     pc.spsSet[tmp.spsSeqParameterSetId] = tmp;
                     pc.spsValid[tmp.spsSeqParameterSetId] = true;
                     haveSps = true;
@@ -410,12 +410,25 @@ public final class HevcDecode {
 
         if (sps.conformanceWindowFlag) {
             int subW = 2, subH = 2;
-            switch (sps.chromaFormatIdc) {
-            case 0: subW = 1; subH = 1; break;
-            case 1: subW = 2; subH = 2; break;
-            case 2: subW = 2; subH = 1; break;
-            case 3: subW = 1; subH = 1; break;
-            }
+            subH = switch (sps.chromaFormatIdc) {
+                case 0 -> {
+                    subW = 1;
+                    yield 1;
+                }
+                case 1 -> {
+                    subW = 2;
+                    yield 2;
+                }
+                case 2 -> {
+                    subW = 2;
+                    yield 1;
+                }
+                case 3 -> {
+                    subW = 1;
+                    yield 1;
+                }
+                default -> subH;
+            };
             out.cropLeft = sps.confWinLeftOffset * subW;
             out.cropRight = sps.confWinRightOffset * subW;
             out.cropTop = sps.confWinTopOffset * subH;
@@ -428,8 +441,8 @@ public final class HevcDecode {
         boolean failed = false;
         boolean decodeOk = false;
 
-        for (int i = 0; i < nNals; i++) {
-            if (!HevcBitstream.nalIsSlice(nals[i].type) || nals[i].nuhLayerId != 0)
+        for (HevcBitstream.Nal nal : nals) {
+            if (!HevcBitstream.nalIsSlice(nal.type) || nal.nuhLayerId != 0)
                 continue;
             hasSlice = true;
             if (!havePps) {
@@ -438,7 +451,7 @@ public final class HevcDecode {
                 break;
             }
             HevcSlice.SliceHeader sh = new HevcSlice.SliceHeader();
-            if (HevcSlice.parseSliceHeader(ctx, nals[i], sps, pps, independent, sh) != 0) {
+            if (HevcSlice.parseSliceHeader(ctx, nal, sps, pps, independent, sh) != 0) {
                 failed = true;
                 break;
             }
@@ -452,28 +465,28 @@ public final class HevcDecode {
                 independent.copyFrom(sh);
             }
             ctx.error(Heic.Severity.INFO,
-                      "slice hdr OK type=%d dependent=%d address=%d qp_y=%d data_off=%d CTUs=%d entries=%d",
-                      sh.sliceType, sh.dependentSliceSegmentFlag ? 1 : 0,
-                      sh.sliceSegmentAddress, sh.sliceQpY,
-                      sh.dataOffset, sps.picSizeInCtbs,
-                      sh.numEntryPointOffsets);
-            if (sh.dataOffset >= nals[i].payloadLen) {
+                    "slice hdr OK type=%d dependent=%d address=%d qp_y=%d data_off=%d CTUs=%d entries=%d",
+                    sh.sliceType, sh.dependentSliceSegmentFlag ? 1 : 0,
+                    sh.sliceSegmentAddress, sh.sliceQpY,
+                    sh.dataOffset, sps.picSizeInCtbs,
+                    sh.numEntryPointOffsets);
+            if (sh.dataOffset >= nal.payloadLen) {
                 ctx.error(Heic.Severity.ERROR, "empty slice data");
                 failed = true;
                 break;
             }
             int sliceDataOff = sh.dataOffset;
-            int sliceLen = nals[i].payloadLen - sh.dataOffset;
+            int sliceLen = nal.payloadLen - sh.dataOffset;
             int off = sh.dataOffset;
             int epInHdr = 0;
-            for (int e = 0; e < nals[i].nEpPositions; e++) {
-                int rbspPos = nals[i].epPositions[e] - e;
+            for (int e = 0; e < nal.nEpPositions; e++) {
+                int rbspPos = nal.epPositions[e] - e;
                 if (rbspPos < off) epInHdr++;
             }
-            int[] eps = new int[nals[i].nEpPositions];
+            int[] eps = new int[nal.nEpPositions];
             int ne = 0;
-            for (int e = 0; e < nals[i].nEpPositions; e++) {
-                int p = nals[i].epPositions[e];
+            for (int e = 0; e < nal.nEpPositions; e++) {
+                int p = nal.epPositions[e];
                 int rbspPos = p - e;
                 int sliceEbspStart = off + epInHdr;
                 if (rbspPos < off || p < sliceEbspStart) continue;
@@ -488,8 +501,8 @@ public final class HevcDecode {
                 Heic.Frame prevTid0 = findPrevTid0(refs, nRefs);
                 int pocBits = sps.log2MaxPicOrderCntLsbMinus4 + 4;
                 int maxPocLsb = 1 << pocBits;
-                boolean resetPoc = nals[i].type >= HevcBitstream.NAL_BLA_W_LP
-                                && nals[i].type <= HevcBitstream.NAL_IDR_N_LP;
+                boolean resetPoc = nal.type >= HevcBitstream.NAL_BLA_W_LP
+                        && nal.type <= HevcBitstream.NAL_IDR_N_LP;
                 out.poc = sh.slicePicOrderCntLsb;
                 if (!resetPoc && prevTid0 != null) {
                     int prevLsb = prevTid0.poc & (maxPocLsb - 1);
@@ -503,15 +516,15 @@ public final class HevcDecode {
                         out.poc += prevMsb;
                 }
                 out.pocValid = true;
-                out.nalUnitType = nals[i].type;
-                out.temporalId = nals[i].temporalId;
+                out.nalUnitType = nal.type;
+                out.temporalId = nal.temporalId;
                 out.picOutputFlag = sh.picOutputFlag;
                 out.noOutputOfPriorPicsFlag = sh.noOutputOfPriorPicsFlag ? 1 : 0;
                 if (buildRefLists(ctx, sps, sh, out.poc, refs, nRefs, resetPoc, l0, nL0, l1, nL1) != 0)
                     failed = true;
                 out.dpbMark = nalIsReference(out.nalUnitType & 0xFF) ? HEIC_DPB_SHORT : HEIC_DPB_UNUSED;
             } else if (!failed && sh.sliceType != HevcCabac.SLICE_I
-                       && buildRefLists(ctx, sps, sh, out.poc, refs, nRefs, false, l0, nL0, l1, nL1) != 0) {
+                    && buildRefLists(ctx, sps, sh, out.poc, refs, nRefs, false, l0, nL0, l1, nL1) != 0) {
                 failed = true;
             }
             if (!failed && picture == null) {
@@ -519,7 +532,7 @@ public final class HevcDecode {
                 if (picture == null) failed = true;
             }
             if (!failed && HevcCtu.pictureDecodeSegment(
-                    picture, sh, nals[i].payload, sliceDataOff, sliceLen, eps, ne,
+                    picture, sh, nal.payload, sliceDataOff, sliceLen, eps, ne,
                     l0, nL0[0], l1, nL1[0], ab) != 0) {
                 failed = true;
             }

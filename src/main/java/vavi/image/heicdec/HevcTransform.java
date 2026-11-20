@@ -166,7 +166,7 @@ public class HevcTransform {
         }
         for (int row = 0; row < 8; row++) {
             int base = row * 8;
-            for (int col2 = 0; col2 < 8; col2++) src[col2] = tmp[base + col2];
+            System.arraycopy(tmp, base + 0, src, 0, 8);
             htxIdct8_1d(src, d, shift2);
             for (int col2 = 0; col2 < 8; col2++) output[base + col2] = (short) d[col2];
         }
@@ -234,7 +234,7 @@ public class HevcTransform {
         }
         for (int row = 0; row < 16; row++) {
             int base = row * 16;
-            for (int k = 0; k < 16; k++) src[k] = tmp[base + k];
+            System.arraycopy(tmp, base + 0, src, 0, 16);
             htxIdct16_1d(src, d, shift2);
             for (int k = 0; k < 16; k++) output[base + k] = (short) d[k];
         }
@@ -369,7 +369,7 @@ public class HevcTransform {
                 Arrays.fill(output, base, base + 32, (short) 0);
                 continue;
             }
-            for (int k = 0; k < 32; k++) src[k] = tmp[base + k];
+            System.arraycopy(tmp, base + 0, src, 0, 32);
             htxIdct32_1d(src, d, shift2);
             for (int k = 0; k < 32; k++) output[base + k] = (short) d[k];
         }
@@ -564,12 +564,12 @@ public class HevcTransform {
         TRANSFORM_CLIP_BITS.set(31);
         for (int row = 0; row < size; row++) {
             int base = row * size;
-            for (int k = 0; k < size; k++) src[k] = tmp[base + k];
+            System.arraycopy(tmp, base + 0, src, 0, size);
             if (size == 8) htxIdct8_1d(src, dst, shift2);
             else if (size == 16) htxIdct16_1d(src, dst, shift2);
             else if (size == 32) htxIdct32_1d(src, dst, shift2);
             else break;
-            for (int k = 0; k < size; k++) output[base + k] = dst[k];
+            System.arraycopy(dst, 0, output, base + 0, size);
         }
         TRANSFORM_CLIP_BITS.set(15);
     }
