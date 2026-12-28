@@ -18,7 +18,7 @@ this project is based on [heicdec](https://github.com/kjk/heicdec)
 ## Usage
 
 ```java
-BufferedImage image = ImageIO.read(Paths.get("/foo/bar.avif").toFile());
+BufferedImage image = ImageIO.read(Path.of("/foo/bar.avif").toFile());
 ```
 
 images are decoded by multiple threads (grid images, e.g. photos taken by iPhone, benefit most). to limit the number of threads,
