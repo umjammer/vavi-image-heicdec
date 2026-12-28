@@ -1505,6 +1505,10 @@ public final class Dav1dHeaders {
     public static final class Dav1dContext {
         public Dav1dFrameContext fc;
         public Dav1dTaskContext tc;
+        /** maximum number of threads, 1: decode by the caller's thread only */
+        public int n_threads = 1;
+        /** contexts for worker threads, allocated when needed */
+        public Dav1dTaskContext[] worker_tc = new Dav1dTaskContext[0];
 
         public Dav1dTileGroup[] tile = new Dav1dTileGroup[0];
         public int n_tile_data_alloc;

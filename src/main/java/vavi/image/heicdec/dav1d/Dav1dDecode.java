@@ -6,15 +6,26 @@
 
 package vavi.image.heicdec.dav1d;
 
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
 
 import static vavi.image.heicdec.dav1d.Dav1dHeaders.*;
 
 
 /**
  * Dav1dDecode — Port of dav1d decode.c, lib.c, and picture.c
- * (single-threaded path: n_fc == 1, n_tc == 1, apply_grain == 0).
+ * (n_fc == 1, apply_grain == 0). Threads are used in a simpler way than the original task scheduler,
+ * see decode_frame_main_threads.
  */
 public final class Dav1dDecode {
 
@@ -2113,6 +2124,173 @@ public final class Dav1dDecode {
         return 0;
     }
 
+    private static int decode_tile_sbrow(Dav1dTaskContext t, int tile_row, int tile_col, int sby) {
+        Dav1dFrameContext f = t.f;
+        t.by = sby << f.sb_shift;
+        t.ts = f.ts[tile_row * f.frame_hdr.tiling.cols + tile_col];
+        return dav1d_decode_tile_sbrow(t);
+    }
+
+    private static void load_tmvs_sbrow(Dav1dFrameContext f, int sby) {
+        if (f.frame_hdr.use_ref_frame_mvs == 0) return;
+        int by = sby << f.sb_shift;
+        Dav1dRefMvs.load_tmvs(f.rf, 0, f.bw >> 1, by >> 1, (by + f.sb_step) >> 1);
+    }
+
+    private static void save_tmvs_sbrow(Dav1dFrameContext f, Dav1dTaskContext t, int sby) {
+        if (f.seq_hdr.ref_frame_mvs == 0 || f.frame_hdr.refresh_frame_flags == 0 ||
+            !IS_INTER_OR_SWITCH(f.frame_hdr)) return;
+        int by = sby << f.sb_shift;
+        // set the rows of this sbrow, t didn't necessarily decode any tile of it
+        Dav1dRefMvs.dav1d_refmvs_tile_sbrow_init(t.rt, f.rf, 0, f.bw, 0, f.bh, sby);
+        Dav1dRefMvs.dav1d_refmvs_save_tmvs(t.rt, 0, f.bw >> 1, by >> 1, (by + f.sb_step) >> 1);
+    }
+
+    /** Runs a decoding step, the exception is passed to the thread waiting for the result. */
+    private static boolean run_step(CompletableFuture<Integer> result, IntSupplier step) {
+        try {
+            int res = step.getAsInt();
+            result.complete(res);
+            return res == 0;
+        } catch (Throwable e) {
+            result.completeExceptionally(e);
+            return false;
+        }
+    }
+
+    /** @throws RuntimeException or Error, the same one as thrown by the step */
+    private static int join_step(CompletableFuture<Integer> result) {
+        try {
+            return result.join();
+        } catch (CompletionException e) {
+            if (e.getCause() instanceof RuntimeException r) throw r;
+            if (e.getCause() instanceof Error r) throw r;
+            throw e;
+        }
+    }
+
+    private static ForkJoinTask<?> fork(Runnable r) {
+        return ForkJoinPool.commonPool().submit(r);
+    }
+
+    /** Decodes a superblock row of all tile columns, using up to n_threads threads. */
+    private static int decode_sbrow_threads(Dav1dFrameContext f, int tile_row, int sby, int n_threads) {
+        Dav1dTaskContext[] tc = f.c.worker_tc;
+        int cols = f.frame_hdr.tiling.cols;
+
+        List<CompletableFuture<Integer>> results = new ArrayList<>(cols);
+        for (int i = 0; i < cols; i++) results.add(new CompletableFuture<>());
+        AtomicInteger next = new AtomicInteger();
+        IntConsumer worker = n -> {
+            for (int col; (col = next.getAndIncrement()) < cols; ) {
+                int tile_col = col;
+                run_step(results.get(col), () -> decode_tile_sbrow(tc[n], tile_row, tile_col, sby));
+            }
+        };
+
+        List<ForkJoinTask<?>> tasks = new ArrayList<>();
+        for (int i = 1; i < imin(cols, n_threads); i++) {
+            int n = i;
+            tasks.add(fork(() -> worker.accept(n)));
+        }
+        worker.accept(0);
+        for (ForkJoinTask<?> task : tasks) task.quietlyJoin();
+
+        for (CompletableFuture<Integer> result : results) {
+            int res = join_step(result);
+            if (res != 0) return res;
+        }
+        return 0;
+    }
+
+    /**
+     * Decodes tiles by worker threads, while this thread applies the in-loop filters to the superblock rows
+     * already decoded. That is possible because decoding never refers to the rows above in the current frame
+     * (except the copy in ipred_edge), and filtering never refers to the rows below.
+     * <p>
+     * Tiles of intra frames are completely independent. Inter frames (and ones using intrabc) share
+     * the motion vector buffers, so those are decoded superblock row by superblock row.
+     */
+    private static int decode_frame_main_threads(Dav1dFrameContext f, int n_threads) {
+        Dav1dContext c = f.c;
+        int cols = f.frame_hdr.tiling.cols, rows = f.frame_hdr.tiling.rows;
+        boolean independent = IS_KEY_OR_INTRA(f.frame_hdr) && f.frame_hdr.allow_intrabc == 0;
+        int n_tiles = cols * rows;
+        int n_workers = imin(independent ? n_tiles : cols, n_threads - 1); // this thread is for filters
+
+        if (c.worker_tc.length < n_workers) {
+            int n = c.worker_tc.length;
+            c.worker_tc = Arrays.copyOf(c.worker_tc, n_workers);
+            for (; n < n_workers; n++) {
+                c.worker_tc[n] = new Dav1dTaskContext();
+                c.worker_tc[n].c = c;
+            }
+        }
+        for (int i = 0; i < n_workers; i++) c.worker_tc[i].f = f;
+
+        // [column (always 0 unless independent)][sby]
+        int n_cols = independent ? cols : 1;
+        List<List<CompletableFuture<Integer>>> results = new ArrayList<>(n_cols);
+        for (int i = 0; i < n_cols; i++) {
+            List<CompletableFuture<Integer>> l = new ArrayList<>(f.sbh);
+            for (int sby = 0; sby < f.sbh; sby++) l.add(new CompletableFuture<>());
+            results.add(l);
+        }
+
+        AtomicBoolean stop = new AtomicBoolean();
+        List<ForkJoinTask<?>> tasks = new ArrayList<>(n_workers);
+        if (independent) {
+            AtomicInteger next = new AtomicInteger();
+            for (int i = 0; i < n_workers; i++) {
+                Dav1dTaskContext t = c.worker_tc[i];
+                tasks.add(fork(() -> {
+                    for (int tile; (tile = next.getAndIncrement()) < n_tiles; ) {
+                        int tile_row = tile / cols, tile_col = tile % cols;
+                        int end = imin(f.frame_hdr.tiling.row_start_sb[tile_row + 1], f.sbh);
+                        for (int y = f.frame_hdr.tiling.row_start_sb[tile_row]; y < end; y++) {
+                            int sby = y;
+                            if (stop.get()) return;
+                            if (!run_step(results.get(tile_col).get(sby),
+                                    () -> decode_tile_sbrow(t, tile_row, tile_col, sby))) break;
+                        }
+                    }
+                }));
+            }
+        } else {
+            tasks.add(fork(() -> {
+                for (int tile_row = 0; tile_row < rows; tile_row++) {
+                    int row = tile_row;
+                    int end = imin(f.frame_hdr.tiling.row_start_sb[tile_row + 1], f.sbh);
+                    for (int y = f.frame_hdr.tiling.row_start_sb[tile_row]; y < end; y++) {
+                        int sby = y;
+                        if (stop.get()) return;
+                        if (!run_step(results.get(0).get(sby), () -> {
+                            load_tmvs_sbrow(f, sby);
+                            int res = decode_sbrow_threads(f, row, sby, n_workers);
+                            if (res == 0) save_tmvs_sbrow(f, c.worker_tc[0], sby);
+                            return res;
+                        })) return;
+                    }
+                }
+            }));
+        }
+
+        try {
+            for (int sby = 0; sby < f.sbh; sby++) {
+                for (int i = 0; i < n_cols; i++) {
+                    if (join_step(results.get(i).get(sby)) != 0) return DAV1D_ERR_EINVAL;
+                }
+                // loopfilter + cdef + restoration
+                Dav1dRecon.dav1d_filter_sbrow(f, sby);
+            }
+        } finally {
+            // the frame must not be touched any more after returning
+            stop.set(true);
+            for (ForkJoinTask<?> task : tasks) task.quietlyJoin();
+        }
+        return 0;
+    }
+
     public static int dav1d_decode_frame_main(Dav1dFrameContext f) {
         Dav1dContext c = f.c;
         Dav1dTaskContext t = c.tc;
@@ -2122,22 +2300,18 @@ public final class Dav1dDecode {
         for (int n = 0; n < f.sb128w * f.frame_hdr.tiling.rows; n++)
             reset_context(f.a[n], keyframe);
 
+        int n_threads = imin(c.n_threads, ForkJoinPool.commonPool().getParallelism() + 1);
+        if (n_threads > 1 && f.sbh > 2)
+            return decode_frame_main_threads(f, n_threads);
+
         for (int tile_row = 0; tile_row < f.frame_hdr.tiling.rows; tile_row++) {
             int sbh_end = imin(f.frame_hdr.tiling.row_start_sb[tile_row + 1], f.sbh);
             for (int sby = f.frame_hdr.tiling.row_start_sb[tile_row]; sby < sbh_end; sby++) {
-                t.by = sby << (4 + f.seq_hdr.sb128);
-                int by_end = (t.by + f.sb_step) >> 1;
-                if (f.frame_hdr.use_ref_frame_mvs != 0) {
-                    Dav1dRefMvs.load_tmvs(f.rf, 0, f.bw >> 1, t.by >> 1, by_end);
-                }
+                load_tmvs_sbrow(f, sby);
                 for (int tile_col = 0; tile_col < f.frame_hdr.tiling.cols; tile_col++) {
-                    t.ts = f.ts[tile_row * f.frame_hdr.tiling.cols + tile_col];
-                    if (dav1d_decode_tile_sbrow(t) != 0) return DAV1D_ERR_EINVAL;
+                    if (decode_tile_sbrow(t, tile_row, tile_col, sby) != 0) return DAV1D_ERR_EINVAL;
                 }
-                if (f.seq_hdr.ref_frame_mvs != 0 && f.frame_hdr.refresh_frame_flags != 0 &&
-                    IS_INTER_OR_SWITCH(f.frame_hdr)) {
-                    Dav1dRefMvs.dav1d_refmvs_save_tmvs(t.rt, 0, f.bw >> 1, t.by >> 1, by_end);
-                }
+                save_tmvs_sbrow(f, t, sby);
 
                 // loopfilter + cdef + restoration
                 Dav1dRecon.dav1d_filter_sbrow(f, sby);
@@ -2446,6 +2620,7 @@ public final class Dav1dDecode {
             return null;
 
         Dav1dContext c = new Dav1dContext();
+        c.n_threads = imax(1, s.n_threads);
         c.apply_grain = s.apply_grain;
         c.operating_point = s.operating_point;
         c.all_layers = s.all_layers;
@@ -2605,5 +2780,6 @@ public final class Dav1dDecode {
         c.n_tile_data_alloc = 0;
         c.fc = null;
         c.tc = null;
+        c.worker_tc = new Dav1dTaskContext[0];
     }
 }

@@ -389,6 +389,26 @@ class HeicDecTest {
         }
     }
 
+    /** AV1 images decoded by multiple threads must be the same as ones decoded by a single thread */
+    @Test
+    void testAv1Threads() throws Exception {
+        byte[] data = Files.readAllBytes(Path.of("src/test/resources/kimono.avif"));
+
+        HeicContext single = new HeicContext(null);
+        single.maxThreads = 1;
+        HeicContext multi = new HeicContext(null);
+        multi.maxThreads = 8;
+        for (Heic.Format format : Heic.Format.values()) {
+            Heic.Image expected = HeicDoc.open(single, data, data.length).decode(format);
+            assertNotNull(expected);
+            for (int i = 0; i < 5; i++) {
+                Heic.Image actual = HeicDoc.open(multi, data, data.length).decode(format);
+                assertNotNull(actual);
+                assertArrayEquals(expected.data, actual.data, format.name());
+            }
+        }
+    }
+
     @Test
     @EnabledIf("corpusExists")
     void testImageIOSpi() throws Exception {

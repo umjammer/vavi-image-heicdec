@@ -23,7 +23,7 @@ public class HeicContext implements AutoCloseable {
     public long liveBytes;
 
     /**
-     * maximum number of threads used to decode a grid image, 1: no additional threads.
+     * maximum number of threads used to decode an image (grid tiles, AV1 tiles and filters, color conversion), 1: no additional threads.
      * The default can be changed by the system property "vavi.image.heicdec.threads".
      */
     public int maxThreads = Math.max(1, Integer.getInteger("vavi.image.heicdec.threads",

@@ -82,7 +82,7 @@ public final class HeicAv1 {
 
         Dav1dHeaders.Dav1dSettings settings = new Dav1dHeaders.Dav1dSettings();
         Dav1dDecode.dav1d_default_settings(settings);
-        settings.n_threads = 1;
+        settings.n_threads = ctx.maxThreads;
         settings.apply_grain = 0;
         settings.max_frame_delay = 1;
         settings.all_layers = 0;
@@ -101,7 +101,7 @@ public final class HeicAv1 {
         Av1SequenceState state = new Av1SequenceState(ctx);
         Dav1dHeaders.Dav1dSettings settings = new Dav1dHeaders.Dav1dSettings();
         Dav1dDecode.dav1d_default_settings(settings);
-        settings.n_threads = 1;
+        settings.n_threads = ctx.maxThreads;
         settings.apply_grain = 0;
         settings.max_frame_delay = 1;
         settings.all_layers = 0;
