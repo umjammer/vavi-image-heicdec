@@ -365,6 +365,30 @@ class HeicDecTest {
         assertTrue(failures.isEmpty(), "AVIF failures:\n" + String.join("\n", failures));
     }
 
+    /** grid tiles decoded by multiple threads must be the same as ones decoded by a single thread */
+    @Test
+    @EnabledIf("corpusExists")
+    void testGridThreads() throws Exception {
+        for (String name : List.of("features/grid.heic", "features/nokia_grid3x2.heic", "apple-hdr/hdr-sample.heic")) {
+            byte[] data = Files.readAllBytes(TESTDATA_DIR.resolve(name));
+
+            HeicContext single = new HeicContext(null);
+            single.maxThreads = 1;
+            Heic.Image expected = HeicDoc.open(single, data, data.length).decode(Heic.Format.RGB);
+            assertNotNull(expected, name);
+
+            HeicContext multi = new HeicContext(null);
+            multi.maxThreads = 8;
+            Heic.Image actual = HeicDoc.open(multi, data, data.length).decode(Heic.Format.RGB);
+            assertNotNull(actual, name);
+
+            assertEquals(expected.width, actual.width, name);
+            assertEquals(expected.height, actual.height, name);
+            assertArrayEquals(expected.data, actual.data, name);
+            assertEquals(single.liveBytes, multi.liveBytes, name);
+        }
+    }
+
     @Test
     @EnabledIf("corpusExists")
     void testImageIOSpi() throws Exception {

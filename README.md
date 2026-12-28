@@ -21,10 +21,13 @@ this project is based on [heicdec](https://github.com/kjk/heicdec)
 BufferedImage image = ImageIO.read(Paths.get("/foo/bar.avif").toFile());
 ```
 
+grid images (e.g. photos taken by iPhone) are decoded by multiple threads. to limit the number of threads,
+set the system property `vavi.image.heicdec.threads` (`1`: single thread).
+
 ## References
 
 - https://github.com/kjk/heicdec
-- https://github.com/videolan/dav1d
+- https://github.com/videolan/dav1d (ported version: 1.6.0)
 - https://github.com/umjammer/vavi-image-avif (jna version) 
 
 ## TODO

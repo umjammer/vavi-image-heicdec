@@ -48,6 +48,7 @@ public final class HeicAv1 {
             case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I444 -> 3;
             default -> 1;
         };
+        ctx.frameFree(out); // may be reused, e.g. for grid tiles
         if (ctx.frameAlloc(out, w, h, bd, chroma) != 0) return -1;
 
         out.fullRange = pic.seq_hdr != null && pic.seq_hdr.color_range != 0;
