@@ -53,7 +53,7 @@ public final class Dav1dObu {
 
         if (hdr.reduced_still_picture_header != 0) {
             hdr.num_operating_points = 1;
-            hdr.operating_points[0].major_level = dav1d_get_bits(gb, 3);
+            hdr.operating_points[0].major_level = 2 + dav1d_get_bits(gb, 3);
             hdr.operating_points[0].minor_level = dav1d_get_bits(gb, 2);
             hdr.operating_points[0].initial_display_delay = 10;
         } else {
@@ -218,6 +218,7 @@ public final class Dav1dObu {
                     if (ref.p.frame_hdr == null) return -1;
                     hdr.width[1] = ref.p.frame_hdr.width[1];
                     hdr.height = ref.p.frame_hdr.height;
+                    if (hdr.width[1] > seqhdr.max_width || hdr.height > seqhdr.max_height) return -1;
                     hdr.render_width = ref.p.frame_hdr.render_width;
                     hdr.render_height = ref.p.frame_hdr.render_height;
                     hdr.super_res.enabled = (seqhdr.super_res != 0 && dav1d_get_bit(gb) != 0) ? 1 : 0;
@@ -236,6 +237,7 @@ public final class Dav1dObu {
         if (hdr.frame_size_override != 0) {
             hdr.width[1] = dav1d_get_bits(gb, seqhdr.width_n_bits) + 1;
             hdr.height = dav1d_get_bits(gb, seqhdr.height_n_bits) + 1;
+            if (hdr.width[1] > seqhdr.max_width || hdr.height > seqhdr.max_height) return -1;
         } else {
             hdr.width[1] = seqhdr.max_width;
             hdr.height = seqhdr.max_height;
@@ -346,7 +348,7 @@ public final class Dav1dObu {
             if (c.strict_std_compliance != 0 && hdr.frame_type == DAV1D_FRAME_TYPE_INTRA && hdr.refresh_frame_flags == 0xff)
                 return DAV1D_ERR_EINVAL;
             if (read_frame_size(c, gb, false) < 0) return DAV1D_ERR_EINVAL;
-            if (hdr.allow_screen_content_tools != 0 && hdr.super_res.enabled == 0)
+            if (hdr.allow_screen_content_tools != 0 && hdr.width[0] == hdr.width[1])
                 hdr.allow_intrabc = dav1d_get_bit(gb);
         } else {
             hdr.refresh_frame_flags = hdr.frame_type == DAV1D_FRAME_TYPE_SWITCH ? 0xff : dav1d_get_bits(gb, 8);
@@ -660,7 +662,7 @@ public final class Dav1dObu {
         }
 
         // restoration
-        if ((hdr.all_lossless == 0 || hdr.super_res.enabled != 0) &&
+        if ((hdr.all_lossless == 0 || hdr.width[0] != hdr.width[1]) &&
             seqhdr.restoration != 0 && hdr.allow_intrabc == 0) {
             hdr.restoration.type[0] = dav1d_get_bits(gb, 2);
             if (seqhdr.monochrome == 0) {
@@ -873,7 +875,66 @@ public final class Dav1dObu {
         }
     }
 
+    /** Discards the frame that is currently being received. */
+    static void dav1d_reset_frame(Dav1dContext c) {
+        for (int n = 0; n < c.n_tile_data; n++)
+            c.tile[n].data.unref();
+        c.n_tile_data = 0;
+        c.n_tiles = 0;
+        c.frame_hdr = null;
+    }
+
+    /** Reports a frame whose tile groups didn't cover all of its tiles. */
+    private static void incomplete_frame(Dav1dContext c) {
+        c.cached_error = DAV1D_ERR_EINVAL;
+        c.cached_error_props.copyFrom(c.n_tile_data != 0 ? c.tile[0].data.m : c.frame_hdr_props);
+        dav1d_reset_frame(c);
+    }
+
+    private static void update_temporal_unit(Dav1dContext c, long timestamp) {
+        int spatial_id = c.frame_hdr.spatial_id;
+
+        // A temporal unit contains frames in increasing order of spatial_id,
+        // with the shown frame being the last frame of each layer, and all of
+        // them have the same timestamp. Use that to detect new temporal units
+        // in the absence of temporal delimiters.
+        if (spatial_id < c.tu_spatial_id ||
+            (!c.tu_delimiter && timestamp != Long.MIN_VALUE && timestamp != c.tu_timestamp)) {
+            c.temporal_unit++;
+            c.tu_timestamp = timestamp;
+            c.tu_delimiter = false;
+        }
+        c.tu_spatial_id = spatial_id +
+                (c.frame_hdr.show_frame != 0 || c.frame_hdr.show_existing_frame != 0 ? 1 : 0);
+    }
+
+    private static void show_existing_frame(Dav1dContext c, Dav1dThreadPicture out, Dav1dDataProps props) {
+        out.copyFrom(c.refs[c.frame_hdr.existing_frame_idx].p);
+        out.visible = true;
+        out.highest_layer = c.frame_hdr.spatial_id >= c.max_spatial_id;
+        out.temporal_unit = c.temporal_unit;
+
+        // The operating parameters info may have changed since the frame was decoded.
+        out.p.seq_hdr = c.seq_hdr;
+
+        out.p.m.copyFrom(props);
+        out.p.content_light = c.content_light;
+        out.p.mastering_display = c.mastering_display;
+        out.p.itut_t35 = c.itut_t35;
+        out.p.n_itut_t35 = c.n_itut_t35;
+        // Must be removed from the context after being attached to the frame
+        c.itut_t35 = null;
+        c.n_itut_t35 = 0;
+    }
+
     public static int dav1d_parse_obus(Dav1dContext c, Dav1dData in, FrameSubmitter submitter) {
+        int res = parse_obus(c, in, submitter);
+        // also discard the pending frame on errors, so that it isn't reported as incomplete on top
+        if (res < 0) dav1d_reset_frame(c);
+        return res;
+    }
+
+    private static int parse_obus(Dav1dContext c, Dav1dData in, FrameSubmitter submitter) {
         GetBits gb = new GetBits();
         dav1d_init_get_bits(gb, in.data, in.offset, in.sz);
 
@@ -913,15 +974,19 @@ public final class Dav1dObu {
                 if (parse_seq_hdr(seq_hdr, gb, c.strict_std_compliance) < 0)
                     return DAV1D_ERR_EINVAL;
 
+                // keep using the existing one if they are identical
+                boolean same_seq = seq_hdr.equalsNonOperatingParamInfo(c.seq_hdr);
+                if (same_seq && seq_hdr.equalsOperatingParamInfo(c.seq_hdr)) break;
+
                 int op_idx = c.operating_point < seq_hdr.num_operating_points ? c.operating_point : 0;
                 c.operating_point_idc = seq_hdr.operating_points[op_idx].idc;
                 int spatial_mask = c.operating_point_idc >>> 8;
                 c.max_spatial_id = spatial_mask != 0 ? ulog2(spatial_mask) : 0;
 
-                if (c.seq_hdr == null) {
-                    c.frame_hdr = null;
-                } else if (!seq_hdr.equalsNonOperatingParamInfo(c.seq_hdr)) {
-                    c.frame_hdr = null;
+                // operating_parameter_info is allowed to change in sequence headers
+                // of a single sequence, see 7.5
+                if (c.seq_hdr != null && !same_seq) {
+                    if (c.frame_hdr != null) incomplete_frame(c);
                     c.mastering_display = null;
                     c.content_light = null;
                     for (int i = 0; i < 8; i++) {
@@ -930,6 +995,7 @@ public final class Dav1dObu {
                         c.refs[i].refmvs = null;
                         Dav1dCdf.dav1d_cdf_thread_unref(c.cdf[i]);
                     }
+                    c.temporal_unit++;
                 }
                 c.seq_hdr = seq_hdr;
                 break;
@@ -940,31 +1006,25 @@ public final class Dav1dObu {
             case DAV1D_OBU_FRAME:
             case DAV1D_OBU_FRAME_HDR: {
                 if (c.seq_hdr == null) return DAV1D_ERR_EINVAL;
+                if (c.frame_hdr != null) {
+                    incomplete_frame(c);
+                    return 0; // parse this OBU after the error has been returned
+                }
                 c.frame_hdr = new Dav1dFrameHeader();
                 c.frame_hdr.temporal_id = temporal_id;
                 c.frame_hdr.spatial_id = spatial_id;
-                if (parse_frame_hdr(c, gb) < 0) {
-                    c.frame_hdr = null;
-                    return DAV1D_ERR_EINVAL;
-                }
-                for (int n = 0; n < c.n_tile_data; n++) c.tile[n].data.unref();
-                c.n_tile_data = 0;
-                c.n_tiles = 0;
+                if (parse_frame_hdr(c, gb) < 0) return DAV1D_ERR_EINVAL;
                 if (type != DAV1D_OBU_FRAME) {
-                    if (check_trailing_bits(gb, c.strict_std_compliance) < 0) {
-                        c.frame_hdr = null;
-                        return DAV1D_ERR_EINVAL;
-                    }
+                    if (check_trailing_bits(gb, c.strict_std_compliance) < 0) return DAV1D_ERR_EINVAL;
                 }
+                update_temporal_unit(c, in.m.timestamp);
                 if (c.frame_size_limit != 0 && (long) c.frame_hdr.width[1] * c.frame_hdr.height > (c.frame_size_limit & 0xFFFF_FFFFL)) {
-                    c.frame_hdr = null;
                     return DAV1D_ERR_EINVAL;
                 }
+                if (c.frame_hdr.show_existing_frame == 0) c.frame_hdr_props.copyFrom(in.m);
                 if (type != DAV1D_OBU_FRAME) break;
-                if (c.frame_hdr.show_existing_frame != 0) {
-                    c.frame_hdr = null;
-                    return DAV1D_ERR_EINVAL;
-                }
+                // OBU_FRAMEs shouldn't be signaled with show_existing_frame
+                if (c.frame_hdr.show_existing_frame != 0) return DAV1D_ERR_EINVAL;
                 dav1d_bytealign_get_bits(gb);
                 parseTileGrp = true;
                 break;
@@ -997,6 +1057,10 @@ public final class Dav1dObu {
                 break;
             }
             case DAV1D_OBU_TD:
+                c.temporal_unit++;
+                c.tu_spatial_id = 0;
+                c.tu_delimiter = true;
+                break;
             case DAV1D_OBU_PADDING:
             default:
                 break;
@@ -1015,26 +1079,22 @@ public final class Dav1dObu {
             if (gb.error != 0) return DAV1D_ERR_EINVAL;
 
             Dav1dTileGroup tg = c.tile[c.n_tile_data];
-            tg.data.wrap(in.data, gb.ptr, gb.ptr_end - gb.ptr);
-            tg.data.m.copyFrom(in.m);
-            if (tg.start > tg.end || tg.start != c.n_tiles) {
-                for (int i = 0; i <= c.n_tile_data; i++) c.tile[i].data.unref();
-                c.n_tile_data = 0;
-                c.n_tiles = 0;
+            // ensure tile groups are in order and sane, see 6.10.1
+            if (tg.start > tg.end || tg.start != c.n_tiles ||
+                tg.end >= c.frame_hdr.tiling.cols * c.frame_hdr.tiling.rows) {
                 return DAV1D_ERR_EINVAL;
             }
+            tg.data.wrap(in.data, gb.ptr, gb.ptr_end - gb.ptr);
+            tg.data.m.copyFrom(in.m);
             c.n_tiles += 1 + tg.end - tg.start;
             c.n_tile_data++;
         }
 
-        if (c.seq_hdr != null && c.frame_hdr != null) {
+        if (c.frame_hdr != null) {
             if (c.frame_hdr.show_existing_frame != 0) {
                 Dav1dContext.RefSlot slot = c.refs[c.frame_hdr.existing_frame_idx];
                 if (slot.p.p.frame_hdr == null || slot.p.p.data[0] == null) return DAV1D_ERR_EINVAL;
-                c.out.copyFrom(slot.p);
-                c.out.p.m.copyFrom(in.m);
-                c.out.p.content_light = c.content_light;
-                c.out.p.mastering_display = c.mastering_display;
+                show_existing_frame(c, c.out, in.m);
                 if (slot.p.p.frame_hdr.frame_type == DAV1D_FRAME_TYPE_KEY) {
                     int r = c.frame_hdr.existing_frame_idx;
                     c.refs[r].p.showable = false;
@@ -1048,11 +1108,9 @@ public final class Dav1dObu {
                 }
                 c.frame_hdr = null;
             } else if (c.n_tiles == c.frame_hdr.tiling.cols * c.frame_hdr.tiling.rows) {
-                if (c.n_tile_data == 0) return DAV1D_ERR_EINVAL;
                 int res = submitter.submitFrame(c);
+                dav1d_reset_frame(c);
                 if (res < 0) return res;
-                c.frame_hdr = null;
-                c.n_tiles = 0;
             }
         }
 

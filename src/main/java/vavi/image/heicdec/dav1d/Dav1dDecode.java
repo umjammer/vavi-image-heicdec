@@ -22,10 +22,6 @@ public final class Dav1dDecode {
 
     // ---- Constants ----
 
-    private static final int PICTURE_FLAG_NEW_SEQUENCE = 1 << 0;
-    private static final int PICTURE_FLAG_NEW_OP_PARAMS_INFO = 1 << 1;
-    private static final int PICTURE_FLAG_NEW_TEMPORAL_UNIT = 1 << 2;
-
     private static final int DAV1D_EVENT_FLAG_NEW_SEQUENCE = 1 << 0;
     private static final int DAV1D_EVENT_FLAG_NEW_OP_PARAMS_INFO = 1 << 1;
 
@@ -37,18 +33,36 @@ public final class Dav1dDecode {
             { 9, 7 }, { 11, 5 }, { 12, 4 }, { 13, 3 }
     };
 
-    private static final int[] FREE_OFFSETS2 = {
-            0x00, 0x00, 0x50, 0x15, 0x40, 0x15, 0xa0, 0x0a, 0x00, 0x15, 0x90, 0x0a,
-            0x80, 0x0a, 0xf0, 0x03, 0x00, 0x14, 0x50, 0x0a, 0x40, 0x0a, 0xe0, 0x03,
-            0x00, 0x0a, 0xd0, 0x03, 0xc0, 0x03, 0x00, 0x00, 0x00, 0x10, 0x50, 0x09,
-            0x40, 0x09, 0xa0, 0x03, 0x00, 0x09, 0x90, 0x03, 0x80, 0x03, 0x00, 0x00,
-            0x00, 0x08, 0x50, 0x03, 0x40, 0x03, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x50, 0x05, 0x40, 0x05, 0xa0, 0x02,
-            0x00, 0x05, 0x90, 0x02, 0x80, 0x02, 0x00, 0x00, 0x00, 0x04, 0x50, 0x02,
-            0x40, 0x02, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-            0x00, 0x00, 0x50, 0x01, 0x40, 0x01, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00,
-            0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
-    };
+    /**
+     * Color order used by the palette index decoder, indexed by (top << 6) | (left << 3) | topleft.
+     * The color for symbol k is packed in bits [3 * k, 3 * k + 3): first the distinct neighbors in
+     * order of priority, then the remaining colors in ascending order.
+     */
+    private static final int[] PAL_COLOR_ORDER = new int[8 * 8 * 8];
+
+    static {
+        for (int t = 0; t < 8; t++) {
+            for (int l = 0; l < 8; l++) {
+                for (int tl = 0; tl < 8; tl++) {
+                    int[] prio;
+                    if (t == l) prio = new int[] { t, tl };
+                    else if (tl == t || tl == l) prio = new int[] { tl, tl == t ? l : t };
+                    else prio = new int[] { imin(t, l), imax(t, l), tl };
+
+                    int order = 0, n = 0, used = 0;
+                    for (int c : prio) {
+                        if ((used & (1 << c)) != 0) continue;
+                        used |= 1 << c;
+                        order |= c << (3 * n++);
+                    }
+                    for (int c = 0; c < 8; c++) {
+                        if ((used & (1 << c)) == 0) order |= c << (3 * n++);
+                    }
+                    PAL_COLOR_ORDER[(t << 6) | (l << 3) | tl] = order;
+                }
+            }
+        }
+    }
 
     // ---- Picture allocation (picture.c) ----
 
@@ -105,14 +119,10 @@ public final class Dav1dDecode {
                 f.seq_hdr, f.frame_hdr, bpc, f.tile[0].data.m);
         if (res != 0) return res;
 
-        int flags_mask = ((f.frame_hdr.show_frame != 0 || c.output_invisible_frames != 0) &&
-                c.max_spatial_id == f.frame_hdr.spatial_id)
-                ? 0 : (PICTURE_FLAG_NEW_SEQUENCE | PICTURE_FLAG_NEW_OP_PARAMS_INFO);
-        p.flags = c.frame_flags;
-        c.frame_flags &= flags_mask;
-
         p.visible = f.frame_hdr.show_frame != 0;
         p.showable = f.frame_hdr.showable_frame != 0;
+        p.highest_layer = f.frame_hdr.spatial_id >= c.max_spatial_id;
+        p.temporal_unit = c.temporal_unit;
 
         if (p.visible) {
             picture_copy_props(p.p, c.content_light, c.mastering_display,
@@ -132,16 +142,6 @@ public final class Dav1dDecode {
         picture_copy_props(dst, src.content_light, src.mastering_display,
                 src.itut_t35, src.n_itut_t35, src.m);
         return 0;
-    }
-
-    private static int picture_get_event_flags(Dav1dThreadPicture p) {
-        if (p.flags == 0) return 0;
-        int flags = 0;
-        if ((p.flags & PICTURE_FLAG_NEW_SEQUENCE) != 0)
-            flags |= DAV1D_EVENT_FLAG_NEW_SEQUENCE;
-        if ((p.flags & PICTURE_FLAG_NEW_OP_PARAMS_INFO) != 0)
-            flags |= DAV1D_EVENT_FLAG_NEW_OP_PARAMS_INFO;
-        return flags;
     }
 
     // ---- Quantization & MV helpers (decode.c) ----
@@ -441,13 +441,41 @@ public final class Dav1dDecode {
         return false;
     }
 
-    private static int resolve_pal_color(int color_idx, int[] p, int prio_count, int mask) {
-        if (color_idx < prio_count)
-            return p[color_idx];
-        int rank = color_idx - prio_count + (mask & 1);
-        rank += ((mask >>> 1) & 1) & (rank > 0 ? 1 : 0);
-        int byte_idx = 2 * (mask >>> 2) + (rank >>> 2);
-        return rank + ((FREE_OFFSETS2[byte_idx] >>> (2 * (rank & 3))) & 3);
+    private static byte pal_decode_pixel(Dav1dMsac.MsacContext msac, int[] cdf, int pal_sz, int order) {
+        int color_idx = pal_sz <= 4
+                ? Dav1dMsac.dav1d_msac_decode_symbol_adapt4(msac, cdf, pal_sz - 1)
+                : Dav1dMsac.dav1d_msac_decode_symbol_adapt8(msac, cdf, pal_sz - 1);
+        return (byte) ((order >> (3 * color_idx)) & 7);
+    }
+
+    /** Decodes the palette indices of a block, except for the top-left one. */
+    private static void pal_idx_decode(byte[] pal_tmp, Dav1dMsac.MsacContext msac, int[][] cdf,
+                                       int pal_sz, int w, int h, int stride) {
+        for (int i = 1; i < w + h - 1; i++) {
+            // top/left-to-bottom/right diagonals ("wave-front")
+            int j = imin(i, w - 1);
+            int last = imax(0, i - h + 1);
+            int px = j + (i - j) * stride;
+            if (i == j) { // top edge
+                int l = pal_tmp[px - 1];
+                pal_tmp[px] = pal_decode_pixel(msac, cdf[0], pal_sz, PAL_COLOR_ORDER[(l << 6) | (l << 3) | l]);
+                j--;
+                px += stride - 1;
+            }
+            for (int end = imax(last, 1); j >= end; j--, px += stride - 1) {
+                int l = pal_tmp[px - 1], tp = pal_tmp[px - stride], tl = pal_tmp[px - (stride + 1)];
+                // 1: all colors distinct
+                // 2: tl == tp || tl == l
+                // 3: tp == l && l != tl
+                // 4: all colors equal
+                int ctx = 1 + (tp == l ? 2 : 0) + (tl == tp || tl == l ? 1 : 0);
+                pal_tmp[px] = pal_decode_pixel(msac, cdf[ctx], pal_sz, PAL_COLOR_ORDER[(tp << 6) | (l << 3) | tl]);
+            }
+            if (last == 0) { // left edge
+                int tp = pal_tmp[px - stride];
+                pal_tmp[px] = pal_decode_pixel(msac, cdf[0], pal_sz, PAL_COLOR_ORDER[(tp << 6) | (tp << 3) | tp]);
+            }
+        }
     }
 
     private static void read_pal_indices(Dav1dTaskContext t, byte[] pal_idx,
@@ -487,57 +515,8 @@ public final class Dav1dDecode {
                     pal_tmp[(i - j) * stride + j] = (byte) (bit ^ p0);
                 }
             }
-            Dav1dPal.pal_idx_finish(pal_idx, 0, pal_tmp, 0, bw4 * 4, bh4 * 4, w4 * 4, h4 * 4);
-            return;
-        }
-
-        int[] p = new int[3];
-        for (int i = 1; i < 4 * (w4 + h4) - 1; i++) {
-            int first = imin(i, w4 * 4 - 1);
-            int last = imax(0, i - h4 * 4 + 1);
-            boolean have_top = i > first;
-            int pal_row = first + (i - first) * stride;
-            for (int j = first; j >= last; have_top = true, j--, pal_row += stride - 1) {
-                boolean have_left = j > 0;
-                int mask;
-                int ctx, prio_count;
-                if (!have_left) {
-                    ctx = 0; prio_count = 1;
-                    p[0] = pal_tmp[pal_row - stride] & 0xFF;
-                    mask = 1 << p[0];
-                } else if (!have_top) {
-                    ctx = 0; prio_count = 1;
-                    p[0] = pal_tmp[pal_row - 1] & 0xFF;
-                    mask = 1 << p[0];
-                } else {
-                    int l = pal_tmp[pal_row - 1] & 0xFF;
-                    int tp = pal_tmp[pal_row - stride] & 0xFF;
-                    int tl = pal_tmp[pal_row - (stride + 1)] & 0xFF;
-                    boolean same_t_l = tp == l;
-                    boolean same_t_tl = tp == tl;
-                    boolean same_l_tl = l == tl;
-                    if (same_t_l && same_t_tl) {
-                        ctx = 4; prio_count = 1;
-                        p[0] = tp; mask = 1 << tp;
-                    } else if (same_t_l) {
-                        ctx = 3; prio_count = 2;
-                        p[0] = tp; p[1] = tl;
-                        mask = (1 << tp) | (1 << tl);
-                    } else if (same_t_tl || same_l_tl) {
-                        ctx = 2; prio_count = 2;
-                        p[0] = tl; p[1] = same_t_tl ? l : tp;
-                        mask = (1 << tl) | (1 << p[1]);
-                    } else {
-                        ctx = 1; prio_count = 3;
-                        p[0] = imin(tp, l); p[1] = imax(tp, l); p[2] = tl;
-                        mask = (1 << tp) | (1 << l) | (1 << tl);
-                    }
-                }
-                int color_idx = pal_sz <= 4
-                        ? Dav1dMsac.dav1d_msac_decode_symbol_adapt4(ts.msac, color_map_cdf[ctx], pal_sz - 1)
-                        : Dav1dMsac.dav1d_msac_decode_symbol_adapt8(ts.msac, color_map_cdf[ctx], pal_sz - 1);
-                pal_tmp[(i - j) * stride + j] = (byte) resolve_pal_color(color_idx, p, prio_count, mask);
-            }
+        } else {
+            pal_idx_decode(pal_tmp, ts.msac, color_map_cdf, pal_sz, w4 * 4, h4 * 4, stride);
         }
 
         Dav1dPal.pal_idx_finish(pal_idx, 0, pal_tmp, 0, bw4 * 4, bh4 * 4, w4 * 4, h4 * 4);
@@ -705,6 +684,8 @@ public final class Dav1dDecode {
         boolean has_chroma = f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I400 &&
                 (bw4 > ss_hor || (t.bx & 1) != 0) &&
                 (bh4 > ss_ver || (t.by & 1) != 0);
+        boolean has_lf_chroma = has_chroma &&
+                (f.frame_hdr.loopfilter.level_u | f.frame_hdr.loopfilter.level_v) != 0;
         int cw4 = (w4 + ss_hor) >> ss_hor, ch4 = (h4 + ss_ver) >> ss_ver;
 
         b.bl = bl;
@@ -992,8 +973,8 @@ public final class Dav1dDecode {
                         f.b4_stride, ts.lflvl[b.seg_id], 0, 0,
                         t.bx, t.by, f.w4, f.h4, bs, b.tx, b.uvtx, f.cur.p.layout,
                         t.a.tx_lpf_y, bx4, t.l.tx_lpf_y, by4,
-                        has_chroma ? t.a.tx_lpf_uv : null, cbx4,
-                        has_chroma ? t.l.tx_lpf_uv : null, cby4);
+                        has_lf_chroma ? t.a.tx_lpf_uv : null, cbx4,
+                        has_lf_chroma ? t.l.tx_lpf_uv : null, cby4);
             }
 
             // update contexts
@@ -1427,12 +1408,12 @@ public final class Dav1dDecode {
                     ytx = TX_4X4;
                     uvtx = TX_4X4;
                 }
-                Dav1dLfMask.dav1d_create_lf_mask_inter(f.lf.mask[t.lf_mask_idx], f.lf.level,
+                Dav1dLfMask.dav1d_create_lf_mask_inter(t.txa, f.lf.mask[t.lf_mask_idx], f.lf.level,
                         f.b4_stride, ts.lflvl[b.seg_id], b.ref[0] + 1, is_globalmv ? 0 : 1,
                         t.bx, t.by, f.w4, f.h4, b.skip, bs, ytx, tx_split, uvtx, f.cur.p.layout,
                         t.a.tx_lpf_y, bx4, t.l.tx_lpf_y, by4,
-                        has_chroma ? t.a.tx_lpf_uv : null, cbx4,
-                        has_chroma ? t.l.tx_lpf_uv : null, cby4);
+                        has_lf_chroma ? t.a.tx_lpf_uv : null, cbx4,
+                        has_lf_chroma ? t.l.tx_lpf_uv : null, cby4);
             }
 
             // context updates
@@ -1926,6 +1907,7 @@ public final class Dav1dDecode {
     }
 
     public static int dav1d_decode_frame_init(Dav1dFrameContext f) {
+        Dav1dContext c = f.c;
         if (f.sbh > f.lf.start_of_tile_row_sz) {
             f.lf.start_of_tile_row = new byte[f.sbh];
             f.lf.start_of_tile_row_sz = f.sbh;
@@ -1984,10 +1966,15 @@ public final class Dav1dDecode {
             f.lf.mask = new Av1Filter[num_sb128];
             for (int i = 0; i < num_sb128; i++) f.lf.mask[i] = new Av1Filter();
             int level_len = num_sb128 * 32 * 32 * 2;
-            f.lf.level = new byte[2][];
             f.lf.level[0] = new byte[level_len];
-            f.lf.level[1] = new byte[level_len];
             f.lf.mask_sz = num_sb128;
+        }
+        int ss_ver = f.cur.p.layout == DAV1D_PIXEL_LAYOUT_I420 ? 1 : 0;
+        int ss_hor = f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I444 ? 1 : 0;
+        int level_uv_len = f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I400
+                ? num_sb128 * 32 * 32 * 2 >> (ss_ver + ss_hor) : 0;
+        if (f.lf.level[1] == null || level_uv_len != f.lf.level[1].length) {
+            f.lf.level[1] = new byte[level_uv_len];
         }
 
         f.sr_sb128w = (f.sr_cur.p.p.w + 127) >> 7;
@@ -1998,6 +1985,14 @@ public final class Dav1dDecode {
             f.lf.lr_mask_sz = lr_mask_sz;
         }
 
+        int cdef_planes = 0;
+        if ((c.inloop_filters & Dav1dRecon.DAV1D_INLOOPFILTER_CDEF) != 0) {
+            for (int i = 0; i < (1 << f.frame_hdr.cdef.n_bits); i++) {
+                cdef_planes |= (f.frame_hdr.cdef.y_strength[i] != 0 ? 1 : 0) |
+                               (f.frame_hdr.cdef.uv_strength[i] != 0 ? 2 : 0);
+            }
+        }
+        f.lf.cdef_planes = cdef_planes;
         f.lf.restore_planes =
                 ((f.frame_hdr.restoration.type[0] != DAV1D_RESTORATION_NONE ? 1 : 0) << 0) |
                 ((f.frame_hdr.restoration.type[1] != DAV1D_RESTORATION_NONE ? 1 : 0) << 1) |
@@ -2139,7 +2134,8 @@ public final class Dav1dDecode {
                     t.ts = f.ts[tile_row * f.frame_hdr.tiling.cols + tile_col];
                     if (dav1d_decode_tile_sbrow(t) != 0) return DAV1D_ERR_EINVAL;
                 }
-                if (IS_INTER_OR_SWITCH(f.frame_hdr)) {
+                if (f.seq_hdr.ref_frame_mvs != 0 && f.frame_hdr.refresh_frame_flags != 0 &&
+                    IS_INTER_OR_SWITCH(f.frame_hdr)) {
                     Dav1dRefMvs.dav1d_refmvs_save_tmvs(t.rt, 0, f.bw >> 1, t.by >> 1, by_end);
                 }
 
@@ -2214,7 +2210,6 @@ public final class Dav1dDecode {
         f.mvs = null;
         f.seq_hdr = null;
         f.frame_hdr = null;
-        c.cached_error_props.copyFrom(c.in.m);
         for (int i = 0; i < f.n_tile_data; i++)
             f.tile[i].data.unref();
         f.n_tile_data = 0;
@@ -2324,7 +2319,6 @@ public final class Dav1dDecode {
         // move f.sr_cur into output queue
         if (f.frame_hdr.show_frame != 0 || c.output_invisible_frames != 0) {
             c.out.copyFrom(f.sr_cur);
-            c.event_flags |= picture_get_event_flags(f.sr_cur);
         }
 
         f.w4 = (f.frame_hdr.width[0] + 3) >> 2;
@@ -2472,37 +2466,47 @@ public final class Dav1dDecode {
         return c;
     }
 
+    private static void update_event_flags(Dav1dContext c, Dav1dPicture p) {
+        Dav1dSequenceHeader prev = c.out_seq_hdr;
+        if (p.seq_hdr == prev) return;
+        if (!p.seq_hdr.equalsNonOperatingParamInfo(prev))
+            c.event_flags |= DAV1D_EVENT_FLAG_NEW_SEQUENCE;
+        else if (!p.seq_hdr.equalsOperatingParamInfo(prev))
+            c.event_flags |= DAV1D_EVENT_FLAG_NEW_OP_PARAMS_INFO;
+        c.out_seq_hdr = p.seq_hdr;
+    }
+
+    private static boolean cache_complete(Dav1dContext c) {
+        // Invisible pictures don't replace the cached picture, and are output
+        // before it unless the operating parameters have changed in between.
+        return c.cache.p.data[0] != null &&
+               (c.out.p.data[0] == null || c.out.temporal_unit != c.cache.temporal_unit ||
+                (!c.out.visible && c.out.p.seq_hdr != c.cache.p.seq_hdr));
+    }
+
     private static int output_image(Dav1dContext c, Dav1dPicture out) {
-        Dav1dThreadPicture in = (c.all_layers != 0 || c.max_spatial_id == 0) ? c.out : c.cache;
+        Dav1dThreadPicture in = cache_complete(c) ? c.cache : c.out;
         out.copyFrom(in.p);
         in.unref();
-        if (c.all_layers == 0 && c.max_spatial_id != 0 && c.out.p.data[0] != null) {
-            in.copyFrom(c.out);
-            c.out.unref();
-        }
+        update_event_flags(c, out);
         return 0;
     }
 
     private static boolean output_picture_ready(Dav1dContext c, boolean drain) {
         if (c.cached_error != 0) return true;
-        if (c.all_layers == 0 && c.max_spatial_id != 0) {
-            if (c.out.p.data[0] != null && c.cache.p.data[0] != null) {
-                if (c.max_spatial_id == c.cache.p.frame_hdr.spatial_id ||
-                    (c.out.flags & PICTURE_FLAG_NEW_TEMPORAL_UNIT) != 0)
-                    return true;
-                c.cache.unref();
-                c.cache.copyFrom(c.out);
-                c.out.unref();
-                return false;
-            } else if (c.cache.p.data[0] != null && drain) {
-                return true;
-            } else if (c.out.p.data[0] != null) {
-                c.cache.copyFrom(c.out);
-                c.out.unref();
-                return false;
-            }
-        }
-        return c.out.p.data[0] != null;
+        if (c.out.p.data[0] == null)
+            return drain && c.cache.p.data[0] != null;
+        if (c.all_layers != 0 || !c.out.visible || cache_complete(c))
+            return true;
+
+        c.cache.unref();
+        if (c.out.highest_layer)
+            return true;
+
+        // wait for a higher spatial layer of the same temporal unit
+        c.cache.copyFrom(c.out);
+        c.out.unref();
+        return false;
     }
 
     private static int gen_picture(Dav1dContext c) {
@@ -2513,16 +2517,15 @@ public final class Dav1dDecode {
         while (in.sz > 0) {
             int res = Dav1dObu.dav1d_parse_obus(c, in, Dav1dDecode::dav1d_submit_frame);
             if (res < 0) {
+                c.error_props.copyFrom(in.m);
                 in.unref();
-            } else {
-                in.sz -= res;
-                in.offset += res;
-                if (in.sz == 0) in.unref();
+                return res;
             }
+            in.sz -= res;
+            in.offset += res;
+            if (in.sz == 0) in.unref();
             if (output_picture_ready(c, false))
                 break;
-            if (res < 0)
-                return res;
         }
         return 0;
     }
@@ -2548,6 +2551,7 @@ public final class Dav1dDecode {
 
     public static int dav1d_get_picture(Dav1dContext c, Dav1dPicture out) {
         if (c == null || out == null) return DAV1D_ERR_EINVAL;
+        boolean drain = c.drain != 0;
         c.drain = 1;
 
         int res = gen_picture(c);
@@ -2556,10 +2560,11 @@ public final class Dav1dDecode {
         if (c.cached_error != 0) {
             int err = c.cached_error;
             c.cached_error = 0;
+            c.error_props.copyFrom(c.cached_error_props);
             return err;
         }
 
-        if (output_picture_ready(c, true))
+        if (output_picture_ready(c, drain))
             return output_image(c, out);
 
         return DAV1D_ERR_EAGAIN;
@@ -2575,6 +2580,7 @@ public final class Dav1dDecode {
 
         c.drain = 0;
         c.cached_error = 0;
+        c.tu_delimiter = false;
 
         for (int i = 0; i < 8; i++) {
             if (c.refs[i].p.p.frame_hdr != null)
@@ -2583,8 +2589,9 @@ public final class Dav1dDecode {
             c.refs[i].refmvs = null;
             Dav1dCdf.dav1d_cdf_thread_unref(c.cdf[i]);
         }
-        c.frame_hdr = null;
+        Dav1dObu.dav1d_reset_frame(c);
         c.seq_hdr = null;
+        c.out_seq_hdr = null;
         c.mastering_display = null;
         c.content_light = null;
         c.itut_t35 = null;
@@ -2594,10 +2601,7 @@ public final class Dav1dDecode {
     public static void dav1d_close(Dav1dContext c) {
         if (c == null) return;
         dav1d_flush(c);
-        for (int n = 0; n < c.n_tile_data; n++)
-            c.tile[n].data.unref();
         c.tile = new Dav1dTileGroup[0];
-        c.n_tile_data = 0;
         c.n_tile_data_alloc = 0;
         c.fc = null;
         c.tc = null;

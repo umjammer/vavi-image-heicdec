@@ -26,8 +26,8 @@ public final class Dav1dFilterApply {
                                    int row, int row_h, int src_w,
                                    int h, int ss_hor, boolean lr_backup) {
         int cdef_backup = lr_backup ? 0 : 1;
-        int dst_w = f.frame_hdr.super_res.enabled != 0
-                ? (f.frame_hdr.width[1] + ss_hor) >> ss_hor : src_w;
+        boolean resize = f.frame_hdr.width[0] != f.frame_hdr.width[1];
+        int dst_w = resize ? (f.frame_hdr.width[1] + ss_hor) >> ss_hor : src_w;
 
         int stripe_h = ((64 << (cdef_backup & sb128)) - 8 * (row == 0 ? 1 : 0)) >> ss_ver;
         srcOff += (stripe_h - 2) * src_stride;
@@ -40,7 +40,7 @@ public final class Dav1dFilterApply {
         }
         dstOff += 4 * dst_stride;
 
-        if (lr_backup && (f.frame_hdr.width[0] != f.frame_hdr.width[1])) {
+        if (lr_backup && resize) {
             while (row + stripe_h <= row_h) {
                 int n_lines = 4 - (row + stripe_h + 1 == h ? 1 : 0);
                 Dav1dMc.resize(dst, dstOff, dst_stride, src, srcOff, src_stride,
@@ -74,25 +74,23 @@ public final class Dav1dFilterApply {
         }
     }
 
+    /** CDEF only reads the lpf lines with tile threading, so only back up what loop restoration needs. */
     public static void dav1d_copy_lpf(Dav1dFrameContext f, short[][] src, int[] srcOff, int sby) {
-        boolean resize = f.frame_hdr.width[0] != f.frame_hdr.width[1];
         int offset = 8 * (sby != 0 ? 1 : 0);
         int[] src_stride = f.cur.stride;
         int[] lr_stride = f.sr_cur.p.stride;
         int restore_planes = f.lf.restore_planes;
 
-        if (f.seq_hdr.cdef != 0 || (restore_planes & LR_RESTORE_Y) != 0) {
+        if ((restore_planes & LR_RESTORE_Y) != 0) {
             int h = f.cur.p.h;
             int w = f.bw << 2;
             int row_h = imin((sby + 1) << (6 + f.seq_hdr.sb128), h - 1);
             int y_stripe = (sby << (6 + f.seq_hdr.sb128)) - offset;
-            if ((restore_planes & LR_RESTORE_Y) != 0 || !resize) {
-                backup_lpf(f, f.lf.lr_lpf_line[0], 0, lr_stride[0],
-                        src[0], srcOff[0] - offset * src_stride[0], src_stride[0],
-                        0, f.seq_hdr.sb128, y_stripe, row_h, w, h, 0, true);
-            }
+            backup_lpf(f, f.lf.lr_lpf_line[0], 0, lr_stride[0],
+                    src[0], srcOff[0] - offset * src_stride[0], src_stride[0],
+                    0, f.seq_hdr.sb128, y_stripe, row_h, w, h, 0, true);
         }
-        if ((f.seq_hdr.cdef != 0 || (restore_planes & (LR_RESTORE_U | LR_RESTORE_V)) != 0) &&
+        if ((restore_planes & (LR_RESTORE_U | LR_RESTORE_V)) != 0 &&
             f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I400) {
             int ss_ver = f.sr_cur.p.p.layout == DAV1D_PIXEL_LAYOUT_I420 ? 1 : 0;
             int ss_hor = f.sr_cur.p.p.layout != DAV1D_PIXEL_LAYOUT_I444 ? 1 : 0;
@@ -101,19 +99,15 @@ public final class Dav1dFilterApply {
             int row_h = imin((sby + 1) << ((6 - ss_ver) + f.seq_hdr.sb128), h - 1);
             int offset_uv = offset >> ss_ver;
             int y_stripe = (sby << ((6 - ss_ver) + f.seq_hdr.sb128)) - offset_uv;
-            if (f.seq_hdr.cdef != 0 || (restore_planes & LR_RESTORE_U) != 0) {
-                if ((restore_planes & LR_RESTORE_U) != 0 || !resize) {
-                    backup_lpf(f, f.lf.lr_lpf_line[1], 0, lr_stride[1],
-                            src[1], srcOff[1] - offset_uv * src_stride[1], src_stride[1],
-                            ss_ver, f.seq_hdr.sb128, y_stripe, row_h, w, h, ss_hor, true);
-                }
+            if ((restore_planes & LR_RESTORE_U) != 0) {
+                backup_lpf(f, f.lf.lr_lpf_line[1], 0, lr_stride[1],
+                        src[1], srcOff[1] - offset_uv * src_stride[1], src_stride[1],
+                        ss_ver, f.seq_hdr.sb128, y_stripe, row_h, w, h, ss_hor, true);
             }
-            if (f.seq_hdr.cdef != 0 || (restore_planes & LR_RESTORE_V) != 0) {
-                if ((restore_planes & LR_RESTORE_V) != 0 || !resize) {
-                    backup_lpf(f, f.lf.lr_lpf_line[2], 0, lr_stride[1],
-                            src[2], srcOff[2] - offset_uv * src_stride[1], src_stride[1],
-                            ss_ver, f.seq_hdr.sb128, y_stripe, row_h, w, h, ss_hor, true);
-                }
+            if ((restore_planes & LR_RESTORE_V) != 0) {
+                backup_lpf(f, f.lf.lr_lpf_line[2], 0, lr_stride[1],
+                        src[2], srcOff[2] - offset_uv * src_stride[1], src_stride[1],
+                        ss_ver, f.seq_hdr.sb128, y_stripe, row_h, w, h, ss_hor, true);
             }
         }
     }
@@ -139,6 +133,7 @@ public final class Dav1dFilterApply {
                 hmask[1] = mask[x][1][1] & 0xFFFF;
                 hmask[2] = mask[x][2][1] & 0xFFFF;
             }
+            if ((hmask[0] | hmask[1] | hmask[2]) == 0) continue;
             Dav1dLoopFilter.loop_filter_h_sb128y(dst, dstOff + x * 4, ls, hmask,
                     lvl, lvlOff + x * 2, b4_stride, f.lf.lim_lut, endy4 - starty4, f.bitdepth_max);
         }
@@ -154,6 +149,7 @@ public final class Dav1dFilterApply {
             vmask[0] = (mask[y][0][0] & 0xFFFF) | ((mask[y][0][1] & 0xFFFF) << 16);
             vmask[1] = (mask[y][1][0] & 0xFFFF) | ((mask[y][1][1] & 0xFFFF) << 16);
             vmask[2] = (mask[y][2][0] & 0xFFFF) | ((mask[y][2][1] & 0xFFFF) << 16);
+            if ((vmask[0] | vmask[1] | vmask[2]) == 0) continue;
             Dav1dLoopFilter.loop_filter_v_sb128y(dst, dstOff, ls, vmask,
                     lvl, lvlOff + 1, b4_stride, f.lf.lim_lut, w, f.bitdepth_max);
         }
@@ -177,6 +173,7 @@ public final class Dav1dFilterApply {
                 hmask[0] = mask[x][0][1] & 0xFFFF;
                 hmask[1] = mask[x][1][1] & 0xFFFF;
             }
+            if ((hmask[0] | hmask[1]) == 0) continue;
             Dav1dLoopFilter.loop_filter_h_sb128uv(u, uOff + x * 4, ls, hmask,
                     lvl, lvlOff + x * 2, b4_stride, f.lf.lim_lut, endy4 - starty4, f.bitdepth_max);
             Dav1dLoopFilter.loop_filter_h_sb128uv(v, vOff + x * 4, ls, hmask,
@@ -194,6 +191,7 @@ public final class Dav1dFilterApply {
             if (!have_top && y == 0) continue;
             vmask[0] = (mask[y][0][0] & 0xFFFF) | ((mask[y][0][1] & 0xFFFF) << (16 >> ss_hor));
             vmask[1] = (mask[y][1][0] & 0xFFFF) | ((mask[y][1][1] & 0xFFFF) << (16 >> ss_hor));
+            if ((vmask[0] | vmask[1]) == 0) continue;
             Dav1dLoopFilter.loop_filter_v_sb128uv(u, uOff + off_l, ls, vmask,
                     lvl, lvlOff, b4_stride, f.lf.lim_lut, w, f.bitdepth_max);
             Dav1dLoopFilter.loop_filter_v_sb128uv(v, vOff + off_l, ls, vmask,
@@ -215,6 +213,7 @@ public final class Dav1dFilterApply {
         int vmax = 1 << vmask, hmax = 1 << hmask;
         int endy4 = starty4 + imin(f.h4 - sby * sbsz, sbsz);
         int uv_endy4 = (endy4 + ss_ver) >> ss_ver;
+        boolean has_lf_chroma = (f.frame_hdr.loopfilter.level_u | f.frame_hdr.loopfilter.level_v) != 0;
 
         // fix lpf strength at tile col boundaries
         int lpf_y_off = sby << sbl2;
@@ -238,7 +237,7 @@ public final class Dav1dFilterApply {
                 y_hmask[imin(idx, f.lf.tx_lpf_right_edge[0][lpf_y_off + y - starty4] & 0xFF)][sidx] |= (short) smask;
             }
 
-            if (f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I400) {
+            if (has_lf_chroma) {
                 short[][] uv_hmask = lflvl[lflvlOff + x].filter_uv[0][cbx4];
                 for (int y = starty4 >> ss_ver, uv_mask = 1 << y; y < uv_endy4; y++, uv_mask <<= 1) {
                     int sidx = Integer.compareUnsigned(uv_mask, vmax) >= 0 ? 1 : 0;
@@ -270,7 +269,7 @@ public final class Dav1dFilterApply {
                     y_vmask[0][sidx] &= (short) ~smask;
                     y_vmask[imin(idx, a.tx_lpf_y[i] & 0xFF)][sidx] |= (short) smask;
                 }
-                if (f.cur.p.layout != DAV1D_PIXEL_LAYOUT_I400) {
+                if (has_lf_chroma) {
                     int cw = (w + ss_hor) >> ss_hor;
                     short[][] uv_vmask = lflvl[lflvlOff + x].filter_uv[1][starty4 >> ss_ver];
                     for (int uv_mask = 1, i = 0; i < cw; uv_mask <<= 1, i++) {
@@ -294,14 +293,15 @@ public final class Dav1dFilterApply {
                     imin(32, f.w4 - x * 32), starty4, endy4);
         }
 
-        if (f.frame_hdr.loopfilter.level_u == 0 && f.frame_hdr.loopfilter.level_v == 0)
+        if (!has_lf_chroma)
             return;
 
-        lvlOff = f.b4_stride * (sby * sbsz >> ss_ver) * 2;
+        int uv_b4_stride = f.b4_stride >> ss_hor;
+        lvlOff = uv_b4_stride * (sby * sbsz >> ss_ver) * 2;
         int uv_off = 0;
         have_left = false;
         for (int x = 0; x < f.sb128w; x++, have_left = true, uv_off += 128 >> ss_hor, lvlOff += (32 >> ss_hor) * 2) {
-            filter_plane_cols_uv(f, have_left, f.lf.level[1], lvlOff, f.b4_stride,
+            filter_plane_cols_uv(f, have_left, f.lf.level[1], lvlOff, uv_b4_stride,
                     lflvl[lflvlOff + x].filter_uv[0], p[1], pOff[1] + uv_off, p[2], pOff[2] + uv_off,
                     f.cur.stride[1], (imin(32, f.w4 - x * 32) + ss_hor) >> ss_hor,
                     starty4 >> ss_ver, uv_endy4, ss_ver);
@@ -330,10 +330,11 @@ public final class Dav1dFilterApply {
         if (f.frame_hdr.loopfilter.level_u == 0 && f.frame_hdr.loopfilter.level_v == 0)
             return;
 
-        lvlOff = f.b4_stride * (sby * sbsz >> ss_ver) * 2;
+        int uv_b4_stride = f.b4_stride >> ss_hor;
+        lvlOff = uv_b4_stride * (sby * sbsz >> ss_ver) * 2;
         int uv_off = 0;
         for (int x = 0; x < f.sb128w; x++, uv_off += 128 >> ss_hor, lvlOff += (32 >> ss_hor) * 2) {
-            filter_plane_rows_uv(f, have_top, f.lf.level[1], lvlOff, f.b4_stride,
+            filter_plane_rows_uv(f, have_top, f.lf.level[1], lvlOff, uv_b4_stride,
                     lflvl[lflvlOff + x].filter_uv[1], p[1], pOff[1] + uv_off, p[2], pOff[2] + uv_off,
                     f.cur.stride[1], (imin(32, f.w4 - x * 32) + ss_hor) >> ss_hor,
                     starty4 >> ss_ver, uv_endy4, ss_hor);
@@ -342,10 +343,16 @@ public final class Dav1dFilterApply {
 
     // ---- cdef_apply_tmpl.c ----
 
-    private static void backup2lines(short[][] dst, short[][] src, int[] srcOff, int[] stride, int layout) {
-        int y_stride = stride[0];
-        System.arraycopy(src[0], srcOff[0] + 6 * y_stride, dst[0], 0, 2 * y_stride);
-        if (layout != DAV1D_PIXEL_LAYOUT_I400) {
+    private static final int BACKUP_2X8_Y = 1 << 0;
+    private static final int BACKUP_2X8_UV = 1 << 1;
+
+    private static void backup2lines(short[][] dst, short[][] src, int[] srcOff, int[] stride,
+                                     int layout, int flag) {
+        if ((flag & BACKUP_2X8_Y) != 0) {
+            int y_stride = stride[0];
+            System.arraycopy(src[0], srcOff[0] + 6 * y_stride, dst[0], 0, 2 * y_stride);
+        }
+        if ((flag & BACKUP_2X8_UV) != 0) {
             int uv_stride = stride[1];
             int uv_off = layout == DAV1D_PIXEL_LAYOUT_I420 ? 2 : 6;
             System.arraycopy(src[1], srcOff[1] + uv_off * uv_stride, dst[1], 0, 2 * uv_stride);
@@ -355,7 +362,7 @@ public final class Dav1dFilterApply {
 
     private static void backup2x8(short[][][] dst, short[][] src, int[] srcOff, int[] src_stride,
                                   int x_off, int layout, int flag) {
-        if ((flag & 1) != 0) {
+        if ((flag & BACKUP_2X8_Y) != 0) {
             int y_stride = src_stride[0];
             int s0 = srcOff[0] + x_off - 2;
             for (int y = 0; y < 8; y++, s0 += y_stride) {
@@ -363,7 +370,7 @@ public final class Dav1dFilterApply {
                 dst[0][y][1] = src[0][s0 + 1];
             }
         }
-        if (layout == DAV1D_PIXEL_LAYOUT_I400 || (flag & 2) == 0) return;
+        if ((flag & BACKUP_2X8_UV) == 0) return;
 
         int ss_ver = layout == DAV1D_PIXEL_LAYOUT_I420 ? 1 : 0;
         int ss_hor = layout != DAV1D_PIXEL_LAYOUT_I444 ? 1 : 0;
@@ -406,6 +413,8 @@ public final class Dav1dFilterApply {
         int uv_stride = f.cur.stride[1];
         short[][][][] lr_bak = new short[2][3][8][2];
         int[] varOut = new int[1];
+        int[] bptrs = new int[3];
+        int[] bot_base = new int[3];
 
         for (int bit = 0, by = by_start; by < by_end; by += 2, edges |= Dav1dCdef.CDEF_HAVE_TOP) {
             int tf = tc.top_pre_cdef_toggle;
@@ -413,102 +422,95 @@ public final class Dav1dFilterApply {
             if (by + 2 >= f.bh) edges &= ~Dav1dCdef.CDEF_HAVE_BOTTOM;
 
             if ((edges & Dav1dCdef.CDEF_HAVE_BOTTOM) != 0) {
-                backup2lines(f.lf.cdef_line[tf ^ 1], p, ptrs, f.cur.stride, layout);
+                backup2lines(f.lf.cdef_line[tf ^ 1], p, ptrs, f.cur.stride, layout, f.lf.cdef_planes);
             }
 
-            int[] iptrs = { ptrs[0], ptrs[1], ptrs[2] };
-            edges &= ~Dav1dCdef.CDEF_HAVE_LEFT;
-            edges |= Dav1dCdef.CDEF_HAVE_RIGHT;
+            short[][] top = f.lf.cdef_line[tf];
+            bot_base[0] = ptrs[0] + 8 * y_stride;
+            bot_base[1] = ptrs[1] + (8 >> ss_ver) * uv_stride;
+            bot_base[2] = ptrs[2] + (8 >> ss_ver) * uv_stride;
+
             int prev_flag = 0;
-
-            for (int sbx = 0; sbx < sb64w; sbx++, edges |= Dav1dCdef.CDEF_HAVE_LEFT) {
-                int sb128x = sbx >> 1;
+            for (int sbx = 0; sbx < sb64w; sbx++) {
+                Av1Filter lfm = lflvl[lflvlOff + (sbx >> 1)];
                 int sb64_idx = ((by & sbsz) >> 3) + (sbx & 1);
-                int cdef_idx = lflvl[lflvlOff + sb128x].cdef_idx[sb64_idx];
-                if (cdef_idx == -1 ||
-                    (f.frame_hdr.cdef.y_strength[cdef_idx] == 0 &&
-                     f.frame_hdr.cdef.uv_strength[cdef_idx] == 0)) {
+                int cdef_idx = lfm.cdef_idx[sb64_idx];
+                int row_mask = lfm.noskip_mask[by_idx][sbx & 1] & 0xFFFF;
+                int y_lvl = cdef_idx == -1 ? 0 : f.frame_hdr.cdef.y_strength[cdef_idx];
+                int uv_lvl = cdef_idx == -1 ? 0 : f.frame_hdr.cdef.uv_strength[cdef_idx];
+                if (row_mask == 0 || (y_lvl | uv_lvl) == 0) {
                     prev_flag = 0;
-                } else {
-                    short[] noskip_row = lflvl[lflvlOff + sb128x].noskip_mask[by_idx];
-                    int noskip_mask = ((noskip_row[1] & 0xFFFF) << 16) | (noskip_row[0] & 0xFFFF);
-
-                    int y_lvl = f.frame_hdr.cdef.y_strength[cdef_idx];
-                    int uv_lvl = f.frame_hdr.cdef.uv_strength[cdef_idx];
-                    int flag = (y_lvl != 0 ? 1 : 0) + (uv_lvl != 0 ? 2 : 0);
-
-                    int y_pri_lvl = (y_lvl >> 2) << bitdepth_min_8;
-                    int y_sec_lvl = y_lvl & 3;
-                    if (y_sec_lvl == 3) y_sec_lvl++;
-                    y_sec_lvl <<= bitdepth_min_8;
-
-                    int uv_pri_lvl = (uv_lvl >> 2) << bitdepth_min_8;
-                    int uv_sec_lvl = uv_lvl & 3;
-                    if (uv_sec_lvl == 3) uv_sec_lvl++;
-                    uv_sec_lvl <<= bitdepth_min_8;
-
-                    int[] bptrs = { iptrs[0], iptrs[1], iptrs[2] };
-                    for (int bx = sbx * sbsz; bx < imin((sbx + 1) * sbsz, f.bw);
-                         bx += 2, edges |= Dav1dCdef.CDEF_HAVE_LEFT) {
-                        if (bx + 2 >= f.bw) edges &= ~Dav1dCdef.CDEF_HAVE_RIGHT;
-
-                        int bx_mask = 3 << (bx & 30);
-                        if ((noskip_mask & bx_mask) == 0) {
-                            prev_flag = 0;
-                        } else {
-                            int do_left = (prev_flag ^ flag) & flag;
-                            prev_flag = flag;
-                            if (do_left != 0 && (edges & Dav1dCdef.CDEF_HAVE_LEFT) != 0) {
-                                backup2x8(lr_bak[bit], p, bptrs, f.cur.stride, 0, layout, do_left);
-                            }
-                            if ((edges & Dav1dCdef.CDEF_HAVE_RIGHT) != 0) {
-                                backup2x8(lr_bak[bit ^ 1], p, bptrs, f.cur.stride, 8, layout, flag);
-                            }
-
-                            int dir = 0;
-                            varOut[0] = 0;
-                            if (y_pri_lvl != 0 || uv_pri_lvl != 0) {
-                                dir = Dav1dCdef.cdef_find_dir(p[0], bptrs[0], y_stride, varOut, f.bitdepth_max);
-                            }
-
-                            short[] topY = f.lf.cdef_line[tf][0];
-                            int topYOff = bx * 4;
-                            int botYOff = bptrs[0] + 8 * y_stride;
-
-                            if (y_pri_lvl != 0) {
-                                int adj_y_pri_lvl = adjust_strength(y_pri_lvl, varOut[0]);
-                                if (adj_y_pri_lvl != 0 || y_sec_lvl != 0) {
-                                    Dav1dCdef.cdef_filter_block(0, p[0], bptrs[0], y_stride,
-                                            lr_bak[bit][0], 0, topY, topYOff, p[0], botYOff,
-                                            adj_y_pri_lvl, y_sec_lvl, dir, damping, edges, f.bitdepth_max);
-                                }
-                            } else if (y_sec_lvl != 0) {
-                                Dav1dCdef.cdef_filter_block(0, p[0], bptrs[0], y_stride,
-                                        lr_bak[bit][0], 0, topY, topYOff, p[0], botYOff,
-                                        0, y_sec_lvl, 0, damping, edges, f.bitdepth_max);
-                            }
-
-                            if (uv_lvl != 0) {
-                                int uvdir = uv_pri_lvl != 0 ? uv_dir[dir] : 0;
-                                for (int pl = 1; pl <= 2; pl++) {
-                                    short[] topUv = f.lf.cdef_line[tf][pl];
-                                    int topUvOff = bx * 4 >> ss_hor;
-                                    int botUvOff = bptrs[pl] + (8 >> ss_ver) * uv_stride;
-                                    Dav1dCdef.cdef_filter_block(uv_idx, p[pl], bptrs[pl], uv_stride,
-                                            lr_bak[bit][pl], 0, topUv, topUvOff, p[pl], botUvOff,
-                                            uv_pri_lvl, uv_sec_lvl, uvdir, damping - 1, edges, f.bitdepth_max);
-                                }
-                            }
-                            bit ^= 1;
-                        }
-                        bptrs[0] += 8;
-                        bptrs[1] += 8 >> ss_hor;
-                        bptrs[2] += 8 >> ss_hor;
-                    }
+                    continue;
                 }
-                iptrs[0] += sbsz * 4;
-                iptrs[1] += sbsz * 4 >> ss_hor;
-                iptrs[2] += sbsz * 4 >> ss_hor;
+
+                int flag = (y_lvl != 0 ? BACKUP_2X8_Y : 0) | (uv_lvl != 0 ? BACKUP_2X8_UV : 0);
+
+                int y_pri_lvl = (y_lvl >> 2) << bitdepth_min_8;
+                int y_sec_lvl = y_lvl & 3;
+                if (y_sec_lvl == 3) y_sec_lvl++;
+                y_sec_lvl <<= bitdepth_min_8;
+
+                int uv_pri_lvl = (uv_lvl >> 2) << bitdepth_min_8;
+                int uv_sec_lvl = uv_lvl & 3;
+                if (uv_sec_lvl == 3) uv_sec_lvl++;
+                uv_sec_lvl <<= bitdepth_min_8;
+
+                int bx_base = sbx * sbsz, bx_limit = imin(sbsz, f.bw - bx_base);
+                // only visit the 8x8 blocks that have any coded coefficients
+                while (row_mask != 0) {
+                    int bx_off = Integer.numberOfTrailingZeros(row_mask) & ~1;
+                    row_mask &= ~(3 << bx_off);
+                    if (bx_off >= bx_limit) break;
+
+                    int bx = bx_base + bx_off;
+                    boolean have_right = bx + 2 < f.bw;
+                    int b_edges = edges | (bx > 0 ? Dav1dCdef.CDEF_HAVE_LEFT : 0) |
+                            (have_right ? Dav1dCdef.CDEF_HAVE_RIGHT : 0);
+
+                    int x_y = bx * 4, x_uv = x_y >> ss_hor;
+                    bptrs[0] = ptrs[0] + x_y;
+                    bptrs[1] = ptrs[1] + x_uv;
+                    bptrs[2] = ptrs[2] + x_uv;
+
+                    int do_left = (prev_flag ^ flag) & flag;
+                    if (do_left != 0 && bx > 0) {
+                        backup2x8(lr_bak[bit], p, bptrs, f.cur.stride, 0, layout, do_left);
+                    }
+                    // backup pre-filter data only if the next block is going to use it
+                    if (have_right &&
+                        (bx_off < 14 ? (row_mask >> (bx_off + 2)) & 3
+                                     : lflvl[lflvlOff + ((sbx + 1) >> 1)].noskip_mask[by_idx][(sbx + 1) & 1] & 3) != 0) {
+                        backup2x8(lr_bak[bit ^ 1], p, bptrs, f.cur.stride, 8, layout, flag);
+                        prev_flag = flag;
+                    } else {
+                        prev_flag = 0;
+                    }
+
+                    int dir = 0;
+                    varOut[0] = 0;
+                    if (y_pri_lvl != 0 || uv_pri_lvl != 0) {
+                        dir = Dav1dCdef.cdef_find_dir(p[0], bptrs[0], y_stride, varOut, f.bitdepth_max);
+                    }
+
+                    if (y_lvl != 0) {
+                        int adj_y_pri_lvl = y_pri_lvl != 0 ? adjust_strength(y_pri_lvl, varOut[0]) : 0;
+                        if (adj_y_pri_lvl != 0 || y_sec_lvl != 0) {
+                            Dav1dCdef.cdef_filter_block(0, p[0], bptrs[0], y_stride,
+                                    lr_bak[bit][0], 0, top[0], x_y, p[0], bot_base[0] + x_y,
+                                    adj_y_pri_lvl, y_sec_lvl, y_pri_lvl != 0 ? dir : 0,
+                                    damping, b_edges, f.bitdepth_max);
+                        }
+                    }
+                    if (uv_lvl != 0) {
+                        int uvdir = uv_pri_lvl != 0 ? uv_dir[dir] : 0;
+                        for (int pl = 1; pl <= 2; pl++) {
+                            Dav1dCdef.cdef_filter_block(uv_idx, p[pl], bptrs[pl], uv_stride,
+                                    lr_bak[bit][pl], 0, top[pl], x_uv, p[pl], bot_base[pl] + x_uv,
+                                    uv_pri_lvl, uv_sec_lvl, uvdir, damping - 1, b_edges, f.bitdepth_max);
+                        }
+                    }
+                    bit ^= 1;
+                }
             }
 
             ptrs[0] += 8 * y_stride;

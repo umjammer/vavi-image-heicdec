@@ -559,15 +559,18 @@ public final class Dav1dRecon {
             }
             int mxNz = mx != 0 ? 1 : 0;
             int myNz = my != 0 ? 1 : 0;
-            if (dx < mxNz * 3 || dy < myNz * 3 ||
-                dx + bw4 * h_mul + mxNz * 4 > w ||
-                dy + bh4 * v_mul + myNz * 4 > h) {
-                Dav1dMc.emu_edge(bw4 * h_mul + mxNz * 7, bh4 * v_mul + myNz * 7,
-                        w, h, dx - mxNz * 3, dy - myNz * 3,
+            // bilinear prediction only reads a single pixel to the right and bottom
+            int pre = filter_2d == FILTER_2D_BILINEAR ? 0 : 3;
+            int post = pre + 1;
+            if (dx < mxNz * pre || dy < myNz * pre ||
+                dx + bw4 * h_mul + mxNz * post > w ||
+                dy + bh4 * v_mul + myNz * post > h) {
+                Dav1dMc.emu_edge(bw4 * h_mul + mxNz * (pre + post), bh4 * v_mul + myNz * (pre + post),
+                        w, h, dx - mxNz * pre, dy - myNz * pre,
                         t.emu_edge, 0, 192,
                         refp.p.data[pl], 0, ref_stride);
                 refBuf = t.emu_edge;
-                refOff = 192 * myNz * 3 + mxNz * 3;
+                refOff = 192 * myNz * pre + mxNz * pre;
                 ref_stride = 192;
             } else {
                 refBuf = refp.p.data[pl];
@@ -1027,7 +1030,7 @@ public final class Dav1dRecon {
 
         if (IS_KEY_OR_INTRA(f.frame_hdr)) {
             // intrabc
-            assert f.frame_hdr.super_res.enabled == 0;
+            assert f.frame_hdr.width[0] == f.frame_hdr.width[1];
             res = mc(t, yData, dstOff, null, 0, f.cur.stride[0], bw4, bh4, t.bx, t.by, 0,
                     b.mv[0], f.sr_cur, 0, FILTER_2D_BILINEAR);
             if (res != 0) return res;
@@ -1425,15 +1428,14 @@ public final class Dav1dRecon {
             Dav1dFilterApply.dav1d_loopfilter_sbrow_rows(f, f.cur.data, pOff,
                     f.lf.mask, maskOff, sby);
         }
-        if (f.seq_hdr.cdef != 0 || f.lf.restore_planes != 0) {
-            // Store loop filtered pixels required by CDEF / LR
+        if (f.lf.restore_planes != 0) {
+            // Store loop filtered pixels required by LR
             Dav1dFilterApply.dav1d_copy_lpf(f, f.cur.data, pOff, sby);
         }
     }
 
     public static void dav1d_filter_sbrow_cdef(Dav1dTaskContext tc, int sby) {
         Dav1dFrameContext f = tc.f;
-        if ((f.c.inloop_filters & DAV1D_INLOOPFILTER_CDEF) == 0) return;
         int sbsz = f.sb_step;
         int y = sby * sbsz * 4;
         int ss_ver = f.cur.p.layout == DAV1D_PIXEL_LAYOUT_I420 ? 1 : 0;
@@ -1512,7 +1514,7 @@ public final class Dav1dRecon {
     public static void dav1d_filter_sbrow(Dav1dFrameContext f, int sby) {
         dav1d_filter_sbrow_deblock_cols(f, sby);
         dav1d_filter_sbrow_deblock_rows(f, sby);
-        if (f.seq_hdr.cdef != 0)
+        if (f.lf.cdef_planes != 0)
             dav1d_filter_sbrow_cdef(f.c.tc, sby);
         if (f.frame_hdr.width[0] != f.frame_hdr.width[1])
             dav1d_filter_sbrow_resize(f, sby);
