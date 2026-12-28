@@ -152,8 +152,7 @@ public final class HevcCtu {
 
     private static int chromaQpFromLuma(int qpi, int chromaArrayType) {
         if (chromaArrayType != 1) {
-            if (qpi > 51) return 51;
-            return qpi;
+            return Math.min(qpi, 51);
         }
         if (qpi < 30) return qpi;
         if (qpi >= 43) return qpi - 6;
@@ -679,8 +678,7 @@ public final class HevcCtu {
 
     private static int clipInt(int v, int lo, int hi) {
         if (v < lo) return lo;
-        if (v > hi) return hi;
-        return v;
+        return Math.min(v, hi);
     }
 
     private static Heic.Mv scaleMv(Heic.Mv mv, int distSrc, int distDst) {
@@ -765,8 +763,10 @@ public final class HevcCtu {
             for (int lx = 0; lx < 2; lx++) {
                 for (int ri = 0; ri < sc.nRefs[lx]; ri++) {
                     if (sc.refs[lx][ri] != null && sc.refs[lx][ri].pocValid
-                        && sc.refs[lx][ri].poc > sc.frame.poc)
+                            && sc.refs[lx][ri].poc > sc.frame.poc) {
                         noBackward = false;
+                        break;
+                    }
                 }
             }
             int list;
@@ -1450,11 +1450,12 @@ public final class HevcCtu {
         if (plane == null || resScale == 0) return 0;
         for (int py = 0; py < size && y0 + py < sc.frame.cHeight; py++) {
             for (int px = 0; px < size && x0 + px < sc.frame.cWidth; px++) {
-                int v = (plane[(y0 + py) * stride + x0 + px] & 0xFFFF)
+                int p = (y0 + py) * stride + x0 + px;
+                int v = (plane[p] & 0xFFFF)
                         + crossComponentResidual(sc, px, py, resScale);
                 if (v < 0) v = 0;
                 if (v > maxVal) v = maxVal;
-                plane[(y0 + py) * stride + x0 + px] = (short) v;
+                plane[p] = (short) v;
             }
         }
         return 0;
@@ -1573,14 +1574,15 @@ public final class HevcCtu {
                 if (y0 + py >= planeH) break;
                 for (int px = 0; px < size; px++) {
                     if (x0 + px >= planeW) break;
-                    int v = (plane[(y0 + py) * stride + x0 + px] & 0xFFFF)
+                    int p = (y0 + py) * stride + x0 + px;
+                    int v = (plane[p] & 0xFFFF)
                             + (rdpcmMode != 0 ? rdpcm[py * size + px]
                                               : (extended ? coeff.coeffs[py * size + px]
                                                           : coeff.narrow[py * size + px]))
                             + (cIdx != 0 ? crossComponentResidual(sc, px, py, resScale) : 0);
                     if (v < 0) v = 0;
                     if (v > maxVal) v = maxVal;
-                    plane[(y0 + py) * stride + x0 + px] = (short) v;
+                    plane[p] = (short) v;
                 }
             }
             return 0;
@@ -1645,12 +1647,13 @@ public final class HevcCtu {
                     if (y0 + py >= planeH) break;
                     for (int px = 0; px < size; px++) {
                         if (x0 + px >= planeW) break;
-                        int v = (plane[(y0 + py) * stride + x0 + px] & 0xFFFF)
+                        int p = (y0 + py) * stride + x0 + px;
+                        int v = (plane[p] & 0xFFFF)
                                 + rdpcm[py * size + px]
                                 + (cIdx != 0 ? crossComponentResidual(sc, px, py, resScale) : 0);
                         if (v < 0) v = 0;
                         if (v > maxVal) v = maxVal;
-                        plane[(y0 + py) * stride + x0 + px] = (short) v;
+                        plane[p] = (short) v;
                     }
                 }
                 return 0;
@@ -1672,12 +1675,13 @@ public final class HevcCtu {
                 if (y0 + py >= planeH) break;
                 for (int px = 0; px < size; px++) {
                     if (x0 + px >= planeW) break;
-                    long v = (plane[(y0 + py) * stride + x0 + px] & 0xFFFFL)
+                    int p = (y0 + py) * stride + x0 + px;
+                    long v = (plane[p] & 0xFFFFL)
                              + sc.mcScratch[py * size + px]
                              + (cIdx != 0 ? crossComponentResidual(sc, px, py, resScale) : 0);
                     if (v < 0) v = 0;
                     if (v > maxVal) v = maxVal;
-                    plane[(y0 + py) * stride + x0 + px] = (short) v;
+                    plane[p] = (short) v;
                 }
             }
             return 0;
@@ -1692,12 +1696,13 @@ public final class HevcCtu {
                 if (y0 + py >= planeH) break;
                 for (int px = 0; px < size; px++) {
                     if (x0 + px >= planeW) break;
-                    int v = (plane[(y0 + py) * stride + x0 + px] & 0xFFFF)
+                    int p = (y0 + py) * stride + x0 + px;
+                    int v = (plane[p] & 0xFFFF)
                             + sc.residualBuf[py * size + px]
                             + (cIdx != 0 ? crossComponentResidual(sc, px, py, resScale) : 0);
                     if (v < 0) v = 0;
                     if (v > maxVal) v = maxVal;
-                    plane[(y0 + py) * stride + x0 + px] = (short) v;
+                    plane[p] = (short) v;
                 }
             }
         }

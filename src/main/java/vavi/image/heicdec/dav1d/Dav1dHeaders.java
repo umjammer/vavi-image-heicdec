@@ -406,15 +406,15 @@ public final class Dav1dHeaders {
     }
 
     public static int iclip(int v, int min, int max) {
-        return v < min ? min : (v > max ? max : v);
+        return v < min ? min : (Math.min(v, max));
     }
 
     public static int iclip_u8(int v) {
-        return v < 0 ? 0 : (v > 255 ? 255 : v);
+        return v < 0 ? 0 : (Math.min(v, 255));
     }
 
     public static int iclip_pixel(int v, int bitdepthMax) {
-        return v < 0 ? 0 : (v > bitdepthMax ? bitdepthMax : v);
+        return v < 0 ? 0 : (Math.min(v, bitdepthMax));
     }
 
     public static int bitdepth_from_max(int bitdepthMax) {
@@ -807,6 +807,16 @@ public final class Dav1dHeaders {
             }
         }
 
+        public boolean equalsOperatingParamInfo(Dav1dSequenceHeader o) {
+            for (int i = 0; i < DAV1D_MAX_OPERATING_POINTS; i++) {
+                OperatingParameterInfo a = operating_parameter_info[i], b = o.operating_parameter_info[i];
+                if (a.decoder_buffer_delay != b.decoder_buffer_delay ||
+                    a.encoder_buffer_delay != b.encoder_buffer_delay ||
+                    a.low_delay_mode != b.low_delay_mode) return false;
+            }
+            return true;
+        }
+
         public boolean equalsNonOperatingParamInfo(Dav1dSequenceHeader o) {
             if (o == null) return false;
             if (profile != o.profile || max_width != o.max_width || max_height != o.max_height ||
@@ -1124,20 +1134,23 @@ public final class Dav1dHeaders {
         public final Dav1dPicture p = new Dav1dPicture();
         public boolean visible;
         public boolean showable;
-        public int flags;
+        public boolean highest_layer;
+        public int temporal_unit;
 
         public void copyFrom(Dav1dThreadPicture src) {
             p.copyFrom(src.p);
             visible = src.visible;
             showable = src.showable;
-            flags = src.flags;
+            highest_layer = src.highest_layer;
+            temporal_unit = src.temporal_unit;
         }
 
         public void unref() {
             p.unref();
             visible = false;
             showable = false;
-            flags = 0;
+            highest_layer = false;
+            temporal_unit = 0;
         }
     }
 
@@ -1215,19 +1228,8 @@ public final class Dav1dHeaders {
         public final byte[] pal_sz = new byte[32];
     }
 
-    public static final class TxfmInfo {
-        public final int w, h, lw, lh, min, max, sub, ctx;
+    public record TxfmInfo(int w, int h, int lw, int lh, int min, int max, int sub, int ctx) {
 
-        public TxfmInfo(int w, int h, int lw, int lh, int min, int max, int sub, int ctx) {
-            this.w = w;
-            this.h = h;
-            this.lw = lw;
-            this.lh = lh;
-            this.min = min;
-            this.max = max;
-            this.sub = sub;
-            this.ctx = ctx;
-        }
     }
 
     // ---- Loop filter & Loop restoration structs ----
@@ -1503,6 +1505,10 @@ public final class Dav1dHeaders {
     public static final class Dav1dContext {
         public Dav1dFrameContext fc;
         public Dav1dTaskContext tc;
+        /** maximum number of threads, 1: decode by the caller's thread only */
+        public int n_threads = 1;
+        /** contexts for worker threads, allocated when needed */
+        public Dav1dTaskContext[] worker_tc = new Dav1dTaskContext[0];
 
         public Dav1dTileGroup[] tile = new Dav1dTileGroup[0];
         public int n_tile_data_alloc;
@@ -1511,6 +1517,7 @@ public final class Dav1dHeaders {
 
         public Dav1dSequenceHeader seq_hdr;
         public Dav1dFrameHeader frame_hdr;
+        public final Dav1dDataProps frame_hdr_props = new Dav1dDataProps();
         public Dav1dContentLightLevel content_light;
         public Dav1dMasteringDisplay mastering_display;
         public Dav1dITUTT35[] itut_t35;
@@ -1541,9 +1548,16 @@ public final class Dav1dHeaders {
         public int inloop_filters;
         public int decode_frame_type;
         public int drain;
-        public int frame_flags;
         public int event_flags;
+        /** sequence header of the last returned picture */
+        public Dav1dSequenceHeader out_seq_hdr;
+        public int temporal_unit;
+        public long tu_timestamp;
+        public boolean tu_delimiter;
+        /** lowest spatial_id that can follow in the temporal unit */
+        public int tu_spatial_id;
         public final Dav1dDataProps cached_error_props = new Dav1dDataProps();
+        public final Dav1dDataProps error_props = new Dav1dDataProps();
         public int cached_error;
 
         public Dav1dContext() {
@@ -1595,7 +1609,8 @@ public final class Dav1dHeaders {
 
         // loopfilter state
         public static final class LfState {
-            public byte[][] level; // [b4_idx][2]
+            /** [luma, chroma][b4_idx * 2], chroma uses a stride of b4_stride >> ss_hor */
+            public final byte[][] level = new byte[2][];
             public Av1Filter[] mask;
             public Av1Restoration[] lr_mask;
             public int mask_sz, lr_mask_sz;
@@ -1615,6 +1630,8 @@ public final class Dav1dHeaders {
             public final int[] p_off = new int[3];
             public final int[] sr_p_off = new int[3];
             public int restore_planes;
+            /** planes with active CDEF, bit 0: luma, bit 1: chroma */
+            public int cdef_planes;
         }
         public final LfState lf = new LfState();
 
@@ -1663,6 +1680,7 @@ public final class Dav1dHeaders {
         public final short[] lap = new short[128 * 32];
         public final short[][] compinter = new short[2][128 * 128];
         public final byte[] seg_mask = new byte[128 * 128];
+        public final byte[][][][] txa = new byte[2][2][32][32];
         public final short[] emu_edge = new short[320 * (256 + 7)];
         public final byte[] levels = new byte[32 * 34];
         public final short[] ac = new short[32 * 32];

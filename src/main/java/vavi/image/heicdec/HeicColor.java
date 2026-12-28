@@ -6,6 +6,11 @@
 
 package vavi.image.heicdec;
 
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+
 /**
  * HeicColor.
  * <p>
@@ -16,6 +21,9 @@ package vavi.image.heicdec;
  * @version 0.00 2026-11-19 nsano initial version <br>
  */
 public class HeicColor {
+
+    /** smaller images are not worth using threads */
+    private static final int MIN_PIXELS_PER_THREAD = 256 * 256;
 
     private static class YccCoeffs {
         boolean full;
@@ -162,14 +170,14 @@ public class HeicColor {
     }
 
     private static void convert444_8Rgb(Heic.Frame f, YccLut lut, int x0, int y0,
-                                        int w, int h, byte[] dst, int stride) {
+                                        int w, int start, int end, byte[] dst, int stride) {
         boolean full = lut.full;
         int[] yv = lut.yv;
         int[] crR = lut.crR;
         int[] cbG = lut.cbG;
         int[] crG = lut.crG;
         int[] cbB = lut.cbB;
-        for (int y = 0; y < h; y++) {
+        for (int y = start; y < end; y++) {
             int rowOff = y * stride;
             int ypOff = (y0 + y) * f.yStride + x0;
             int cbpOff = (y0 + y) * f.cStride + x0;
@@ -209,10 +217,10 @@ public class HeicColor {
     }
 
     private static void convert444(Heic.Frame f, YccCoeffs cc, int x0, int y0,
-                                   int w, int h, int yShift, int cShift, byte[] dst,
+                                   int w, int start, int end, int yShift, int cShift, byte[] dst,
                                    int stride, int bpp, boolean isBgr, boolean hasA) {
         byte[] rgb = new byte[3];
-        for (int y = 0; y < h; y++) {
+        for (int y = start; y < end; y++) {
             int rowOff = y * stride;
             int sy = y0 + y;
             int ypOff = sy * f.yStride + x0;
@@ -233,9 +241,9 @@ public class HeicColor {
     }
 
     private static void convert420_8Rgb(Heic.Frame f, YccLut lut, int x0, int y0,
-                                        int w, int h, byte[] dst, int stride) {
+                                        int w, int start, int end, byte[] dst, int stride) {
         int cx0 = x0 >> 1;
-        for (int y = 0; y < h; ) {
+        for (int y = start; y < end; ) {
             int rowOff = y * stride;
             int sy = y0 + y;
             int cy = sy >> 1;
@@ -244,7 +252,7 @@ public class HeicColor {
             if (cy < 0) cy = 0;
             int cbpBase = cy * f.cStride;
             int crpBase = cy * f.cStride;
-            if ((sy & 1) == 0 && y + 1 < h && cx0 >= 0 && cx0 < f.cWidth) {
+            if ((sy & 1) == 0 && y + 1 < end && cx0 >= 0 && cx0 < f.cWidth) {
                 int yp1Off = (sy + 1) * f.yStride + x0;
                 int row1Off = (y + 1) * stride;
                 if (HevcSimd.ycc420_2Rows(f.y, ypOff, f.y, yp1Off,
@@ -276,10 +284,10 @@ public class HeicColor {
     }
 
     private static void convert420(Heic.Frame f, YccCoeffs cc, int x0, int y0,
-                                   int w, int h, int yShift, int cShift, byte[] dst,
+                                   int w, int start, int end, int yShift, int cShift, byte[] dst,
                                    int stride, int bpp, boolean isBgr, boolean hasA) {
         byte[] rgb = new byte[3];
-        for (int y = 0; y < h; y++) {
+        for (int y = start; y < end; y++) {
             int rowOff = y * stride;
             int sy = y0 + y;
             int cy = sy >> 1;
@@ -330,22 +338,52 @@ public class HeicColor {
         YccCoeffs cc = new YccCoeffs();
         yccSelect(matrix, full, cc);
 
+        YccLut lut;
         if (yShift == 0 && cShift == 0 && !hasA && !isBgr && matrix != 0
                 && f.cb != null && f.cr != null
                 && (f.chromaFormat == 1 || f.chromaFormat == 3)) {
-            YccLut lut = new YccLut();
+            lut = new YccLut();
             yccBuildLut(cc, lut);
-            if (f.chromaFormat == 3) {
-                convert444_8Rgb(f, lut, x0, y0, w, h, dst, stride);
-            } else {
-                convert420_8Rgb(f, lut, x0, y0, w, h, dst, stride);
-            }
+        } else {
+            lut = null;
+        }
+
+        int maxThreads = ctx != null ? ctx.maxThreads : 1;
+        int n = (int) Math.min(Math.min(maxThreads, ForkJoinPool.commonPool().getParallelism() + 1),
+                (long) w * h / MIN_PIXELS_PER_THREAD);
+        if (n <= 1) {
+            convertRows(f, cc, lut, x0, y0, w, 0, h, yShift, cShift, dst, stride, bpp, isBgr, hasA);
             return 0;
+        }
+        List<ForkJoinTask<?>> tasks = new ArrayList<>(n);
+        for (int i = 0, start = 0; i < n; i++) {
+            // start at even rows of the frame, so as not to separate the two rows sharing chroma samples
+            int end = i == n - 1 ? h : (((int) ((long) h * (i + 1) / n) + y0) & ~1) - y0;
+            int from = start;
+            tasks.add(ForkJoinTask.adapt(() ->
+                    convertRows(f, cc, lut, x0, y0, w, from, end, yShift, cShift, dst, stride, bpp, isBgr, hasA)));
+            start = end;
+        }
+        ForkJoinTask.invokeAll(tasks);
+        return 0;
+    }
+
+    /** Converts rows from start to end (exclusive), relative to y0. */
+    private static void convertRows(Heic.Frame f, YccCoeffs cc, YccLut lut, int x0, int y0,
+                                    int w, int start, int end, int yShift, int cShift, byte[] dst,
+                                    int stride, int bpp, boolean isBgr, boolean hasA) {
+        if (lut != null) {
+            if (f.chromaFormat == 3) {
+                convert444_8Rgb(f, lut, x0, y0, w, start, end, dst, stride);
+            } else {
+                convert420_8Rgb(f, lut, x0, y0, w, start, end, dst, stride);
+            }
+            return;
         }
 
         byte[] rgb = new byte[3];
         if (f.chromaFormat == 0 || f.cb == null || f.cr == null) {
-            for (int y = 0; y < h; y++) {
+            for (int y = start; y < end; y++) {
                 int rowOff = y * stride;
                 int sy = y0 + y;
                 int ypOff = sy * f.yStride + x0;
@@ -364,19 +402,19 @@ public class HeicColor {
                     rowOff += bpp;
                 }
             }
-            return 0;
+            return;
         }
 
         if (f.chromaFormat == 3) {
-            convert444(f, cc, x0, y0, w, h, yShift, cShift, dst, stride, bpp, isBgr, hasA);
-            return 0;
+            convert444(f, cc, x0, y0, w, start, end, yShift, cShift, dst, stride, bpp, isBgr, hasA);
+            return;
         }
         if (f.chromaFormat == 1) {
-            convert420(f, cc, x0, y0, w, h, yShift, cShift, dst, stride, bpp, isBgr, hasA);
-            return 0;
+            convert420(f, cc, x0, y0, w, start, end, yShift, cShift, dst, stride, bpp, isBgr, hasA);
+            return;
         }
 
-        for (int y = 0; y < h; y++) {
+        for (int y = start; y < end; y++) {
             int rowOff = y * stride;
             int sy = y0 + y;
             for (int x = 0; x < w; x++) {
@@ -405,6 +443,5 @@ public class HeicColor {
                 rowOff += bpp;
             }
         }
-        return 0;
     }
 }

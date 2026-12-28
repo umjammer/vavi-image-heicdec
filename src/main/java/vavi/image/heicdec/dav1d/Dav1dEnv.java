@@ -31,7 +31,7 @@ public final class Dav1dEnv {
     }
 
     public static int get_tx_ctx(BlockContext a, BlockContext l, TxfmInfo max_tx, int yb4, int xb4) {
-        return (l.tx_intra[yb4] >= max_tx.lh ? 1 : 0) + (a.tx_intra[xb4] >= max_tx.lw ? 1 : 0);
+        return (l.tx_intra[yb4] >= max_tx.lh() ? 1 : 0) + (a.tx_intra[xb4] >= max_tx.lw() ? 1 : 0);
     }
 
     public static int get_partition_ctx(BlockContext a, BlockContext l, int bl, int yb8, int xb8) {
@@ -56,9 +56,9 @@ public final class Dav1dEnv {
     }
 
     public static int get_uv_inter_txtp(TxfmInfo uvt_dim, int ytxtp) {
-        if (uvt_dim.max == TX_32X32)
+        if (uvt_dim.max() == TX_32X32)
             return ytxtp == IDTX ? IDTX : DCT_DCT;
-        if (uvt_dim.min == TX_16X16 &&
+        if (uvt_dim.min() == TX_16X16 &&
             ((1 << ytxtp) & ((1 << H_FLIPADST) | (1 << V_FLIPADST) |
                              (1 << H_ADST) | (1 << V_ADST))) != 0) {
             return DCT_DCT;

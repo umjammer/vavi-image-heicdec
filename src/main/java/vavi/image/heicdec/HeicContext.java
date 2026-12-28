@@ -22,6 +22,16 @@ public class HeicContext implements AutoCloseable {
     public final Heic.Limits limits = new Heic.Limits();
     public long liveBytes;
 
+    /**
+     * maximum number of threads used to decode an image (grid tiles, AV1 tiles and filters, color conversion), 1: no additional threads.
+     * The default can be changed by the system property "vavi.image.heicdec.threads".
+     */
+    public int maxThreads = Math.max(1, Integer.getInteger("vavi.image.heicdec.threads",
+            Runtime.getRuntime().availableProcessors()));
+
+    /** the context which accounts the memory for this context, null: this context itself */
+    private final HeicContext parent;
+
     public Object dav1dCtx;
     public Object hevcParamCache;
     public Object hevcPictureCache;
@@ -35,7 +45,26 @@ public class HeicContext implements AutoCloseable {
     }
 
     public HeicContext(Heic.ErrorCallback error) {
+        this(error, null);
+    }
+
+    private HeicContext(Heic.ErrorCallback error, HeicContext parent) {
         this.error = error;
+        this.parent = parent;
+    }
+
+    /**
+     * Creates a context for a worker thread, that has own decoder states,
+     * but shares the limits and the memory accounting with the parent.
+     */
+    static HeicContext forWorker(HeicContext parent) {
+        HeicContext ctx = new HeicContext(null, parent);
+        ctx.maxThreads = 1;
+        ctx.limits.maxWidth = parent.limits.maxWidth;
+        ctx.limits.maxHeight = parent.limits.maxHeight;
+        ctx.limits.maxPixels = parent.limits.maxPixels;
+        ctx.limits.maxMemoryBytes = parent.limits.maxMemoryBytes;
+        return ctx;
     }
 
     public void setLimits(Heic.Limits l) {
@@ -46,7 +75,8 @@ public class HeicContext implements AutoCloseable {
         if (l.maxMemoryBytes > 0) limits.maxMemoryBytes = l.maxMemoryBytes;
     }
 
-    public boolean memoryWouldExceed(long bytes) {
+    public synchronized boolean memoryWouldExceed(long bytes) {
+        if (parent != null) return parent.memoryWouldExceed(bytes);
         long cap = limits.maxMemoryBytes;
         if (cap == 0) return false;
         if (bytes < 0 || bytes > cap) return true;
@@ -55,16 +85,28 @@ public class HeicContext implements AutoCloseable {
     }
 
     public boolean trackAlloc(long bytes) {
-        if (memoryWouldExceed(bytes)) {
+        long live = reserve(bytes);
+        if (live >= 0) {
             error(Heic.Severity.ERROR, "memory limit exceeded (need %d, live %d, cap %d)",
-                    bytes, liveBytes, limits.maxMemoryBytes);
+                    bytes, live, limits.maxMemoryBytes);
             return false;
         }
-        liveBytes += bytes;
         return true;
     }
 
-    public void trackFree(long bytes) {
+    /** @return -1: reserved, otherwise the current live bytes */
+    private synchronized long reserve(long bytes) {
+        if (parent != null) return parent.reserve(bytes);
+        if (memoryWouldExceed(bytes)) return liveBytes;
+        liveBytes += bytes;
+        return -1;
+    }
+
+    public synchronized void trackFree(long bytes) {
+        if (parent != null) {
+            parent.trackFree(bytes);
+            return;
+        }
         if (liveBytes >= bytes) {
             liveBytes -= bytes;
         } else {

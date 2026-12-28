@@ -398,23 +398,21 @@ public final class Dav1dIpred {
     public static void cfl_ac(int layout_idx, short[] ac, short[] ypx, int ypxOff,
                               int stride, int w_pad, int h_pad, int cw, int ch) {
         int ss_hor;
-        int ss_ver;
-        switch (layout_idx) {
-            case 0: // I420
+        int ss_ver = switch (layout_idx) {
+            case 0 -> {
                 ss_hor = 1;
-                ss_ver = 1;
-                break;
-            case 1: // I422
+                yield 1;
+            }
+            case 1 -> {
                 ss_hor = 1;
-                ss_ver = 0;
-                break;
-            case 2: // I444
+                yield 0;
+            }
+            case 2 -> {
                 ss_hor = 0;
-                ss_ver = 0;
-                break;
-            default:
-                throw new IllegalArgumentException("Invalid CfL layout index: " + layout_idx);
-        }
+                yield 0;
+            }
+            default -> throw new IllegalArgumentException("Invalid CfL layout index: " + layout_idx);
+        };
 
         assert w_pad >= 0 && w_pad * 4 < cw;
         assert h_pad >= 0 && h_pad * 4 < ch;
@@ -459,7 +457,7 @@ public final class Dav1dIpred {
         int i = 0;
         for (; i + 4 <= total; i += 4) {
             ShortVector sv = ShortVector.fromArray(S_SPECIES_4, ac, i);
-            vSum = vSum.add((IntVector) sv.castShape(I_SPECIES, 0));
+            vSum = vSum.add(sv.castShape(I_SPECIES, 0));
         }
         sum += vSum.reduceLanes(VectorOperators.ADD);
         for (; i < total; i++) {
@@ -485,23 +483,13 @@ public final class Dav1dIpred {
                                 short[] topleft, int topleftOff,
                                 int width, int height, short[] ac, int alpha,
                                 int bitdepth_max) {
-        int dc;
-        switch (mode) {
-            case DC_PRED:
-                dc = dc_gen(topleft, topleftOff, width, height, bitdepth_max);
-                break;
-            case DC_128_PRED:
-                dc = (bitdepth_max + 1) >> 1;
-                break;
-            case TOP_DC_PRED:
-                dc = dc_gen_top(topleft, topleftOff, width);
-                break;
-            case LEFT_DC_PRED:
-                dc = dc_gen_left(topleft, topleftOff, height);
-                break;
-            default:
-                throw new IllegalArgumentException("Invalid CfL mode: " + mode);
-        }
+        int dc = switch (mode) {
+            case DC_PRED -> dc_gen(topleft, topleftOff, width, height, bitdepth_max);
+            case DC_128_PRED -> (bitdepth_max + 1) >> 1;
+            case TOP_DC_PRED -> dc_gen_top(topleft, topleftOff, width);
+            case LEFT_DC_PRED -> dc_gen_left(topleft, topleftOff, height);
+            default -> throw new IllegalArgumentException("Invalid CfL mode: " + mode);
+        };
         cfl_pred_core(dst, dstOff, stride, width, height, dc, ac, alpha, bitdepth_max);
     }
 

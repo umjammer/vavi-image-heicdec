@@ -28,12 +28,12 @@ public final class Dav1dRefMvs {
                                               RefMvsRefPair ref, Mv[] gmv,
                                               int[] have_newmv_match,
                                               int[] have_refmv_match) {
-        if (b.mv.mv[0].isInvalid()) return;
-
         if (ref.ref[1] == -1) {
             for (int n = 0; n < 2; n++) {
                 if (b.ref.ref[n] == ref.ref[0]) {
                     Mv cand_mv = ((b.mf & 1) != 0 && !gmv[0].isInvalid()) ? gmv[0] : b.mv.mv[n];
+                    if (cand_mv.isInvalid()) return; // intra block, no intrabc
+
                     have_refmv_match[0] = 1;
                     have_newmv_match[0] |= b.mf >>> 1;
 
@@ -261,6 +261,19 @@ public final class Dav1dRefMvs {
         }
     }
 
+    /** Stable insertion sort by descending weight. */
+    private static void sort_mvstack(RefMvsCandidate[] mvstack, int start, int end) {
+        for (int i = start + 1; i < end; i++) {
+            if (mvstack[i].weight <= mvstack[i - 1].weight) continue;
+            RefMvsCandidate tmp = mvstack[i];
+            int j = i;
+            do {
+                mvstack[j] = mvstack[j - 1];
+            } while (--j > start && tmp.weight > mvstack[j - 1].weight);
+            mvstack[j] = tmp;
+        }
+    }
+
     public static void dav1d_refmvs_find(RefMvsTile rt,
                                          RefMvsCandidate[] mvstack, int[] cnt, int[] ctx,
                                          RefMvsRefPair ref, int bs, int edge_flags,
@@ -273,22 +286,14 @@ public final class Dav1dRefMvs {
         Mv[] tgmv = { new Mv(), new Mv() };
 
         cnt[0] = 0;
-        if (ref.ref[0] > 0) {
-            tgmv[0] = Dav1dEnv.get_gmv_2d(rf.frm_hdr.gmv[ref.ref[0] - 1], bx4, by4, bw4, bh4, rf.frm_hdr);
-            if (rf.frm_hdr.gmv[ref.ref[0] - 1].type > DAV1D_WM_TYPE_TRANSLATION)
-                gmv[0].set(tgmv[0]);
-            else
-                gmv[0].setInvalid();
-        } else {
-            tgmv[0].setZero();
-            gmv[0].setInvalid();
-        }
-        if (ref.ref[1] > 0) {
-            tgmv[1] = Dav1dEnv.get_gmv_2d(rf.frm_hdr.gmv[ref.ref[1] - 1], bx4, by4, bw4, bh4, rf.frm_hdr);
-            if (rf.frm_hdr.gmv[ref.ref[1] - 1].type > DAV1D_WM_TYPE_TRANSLATION)
-                gmv[1].set(tgmv[1]);
-            else
-                gmv[1].setInvalid();
+        for (int i = 0; i < 2; i++) {
+            gmv[i].setInvalid();
+            if (ref.ref[i] <= 0) continue;
+            Dav1dWarpedMotionParams wmp = rf.frm_hdr.gmv[ref.ref[i] - 1];
+            if (wmp.type != DAV1D_WM_TYPE_IDENTITY) {
+                tgmv[i] = Dav1dEnv.get_gmv_2d(wmp, bx4, by4, bw4, bh4, rf.frm_hdr);
+                if (wmp.type > DAV1D_WM_TYPE_TRANSLATION) gmv[i].set(tgmv[i]);
+            }
         }
 
         int[] have_newmv = { 0 };
@@ -397,49 +402,24 @@ public final class Dav1dRefMvs {
 
         int ref_match_count = have_col_mvs[0] + have_row_mvs[0];
         int refmv_ctx, newmv_ctx;
-        switch (nearest_match) {
-            case 0:
+        newmv_ctx = switch (nearest_match) {
+            case 0 -> {
                 refmv_ctx = imin(2, ref_match_count);
-                newmv_ctx = ref_match_count > 0 ? 1 : 0;
-                break;
-            case 1:
+                yield ref_match_count > 0 ? 1 : 0;
+            }
+            case 1 -> {
                 refmv_ctx = imin(ref_match_count * 3, 4);
-                newmv_ctx = 3 - have_newmv[0];
-                break;
-            default:
+                yield 3 - have_newmv[0];
+            }
+            default -> {
                 refmv_ctx = 5;
-                newmv_ctx = 5 - have_newmv[0];
-                break;
-        }
+                yield 5 - have_newmv[0];
+            }
+        };
 
-        // sort nearest
-        int len = nearest_cnt;
-        while (len > 0) {
-            int last = 0;
-            for (int n = 1; n < len; n++) {
-                if (mvstack[n - 1].weight < mvstack[n].weight) {
-                    RefMvsCandidate tmp = mvstack[n - 1];
-                    mvstack[n - 1] = mvstack[n];
-                    mvstack[n] = tmp;
-                    last = n;
-                }
-            }
-            len = last;
-        }
-        // sort secondary
-        len = cnt[0];
-        while (len > nearest_cnt) {
-            int last = nearest_cnt;
-            for (int n = nearest_cnt + 1; n < len; n++) {
-                if (mvstack[n - 1].weight < mvstack[n].weight) {
-                    RefMvsCandidate tmp = mvstack[n - 1];
-                    mvstack[n - 1] = mvstack[n];
-                    mvstack[n] = tmp;
-                    last = n;
-                }
-            }
-            len = last;
-        }
+        // sorting (nearest, then "secondary")
+        sort_mvstack(mvstack, 0, nearest_cnt);
+        sort_mvstack(mvstack, nearest_cnt, cnt[0]);
 
         if (ref.ref[1] > 0) {
             if (cnt[0] < 2) {
@@ -741,7 +721,7 @@ public final class Dav1dRefMvs {
         }
 
         rf.n_mfmvs = 0;
-        for (int i = 0; i < 7; i++) rf.rp_ref[i] = rp_ref[i];
+        System.arraycopy(rp_ref, 0, rf.rp_ref, 0, 7);
         if (frm_hdr.use_ref_frame_mvs != 0 && seq_hdr.order_hint_n_bits != 0) {
             int total = 2;
             if (rp_ref[0] != null && ref_ref_poc[0][6] != ref_poc[3]) {

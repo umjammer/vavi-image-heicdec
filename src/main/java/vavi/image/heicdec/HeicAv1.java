@@ -41,14 +41,14 @@ public final class HeicAv1 {
         int bd = pic.p.bpc;
         if (w <= 0 || h <= 0) return -1;
 
-        int chroma;
-        switch (pic.p.layout) {
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I400: chroma = 0; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I420: chroma = 1; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I422: chroma = 2; break;
-            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I444: chroma = 3; break;
-            default: chroma = 1; break;
-        }
+        int chroma = switch (pic.p.layout) {
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I400 -> 0;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I420 -> 1;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I422 -> 2;
+            case Dav1dHeaders.DAV1D_PIXEL_LAYOUT_I444 -> 3;
+            default -> 1;
+        };
+        ctx.frameFree(out); // may be reused, e.g. for grid tiles
         if (ctx.frameAlloc(out, w, h, bd, chroma) != 0) return -1;
 
         out.fullRange = pic.seq_hdr != null && pic.seq_hdr.color_range != 0;
@@ -82,7 +82,7 @@ public final class HeicAv1 {
 
         Dav1dHeaders.Dav1dSettings settings = new Dav1dHeaders.Dav1dSettings();
         Dav1dDecode.dav1d_default_settings(settings);
-        settings.n_threads = 1;
+        settings.n_threads = ctx.maxThreads;
         settings.apply_grain = 0;
         settings.max_frame_delay = 1;
         settings.all_layers = 0;
@@ -101,7 +101,7 @@ public final class HeicAv1 {
         Av1SequenceState state = new Av1SequenceState(ctx);
         Dav1dHeaders.Dav1dSettings settings = new Dav1dHeaders.Dav1dSettings();
         Dav1dDecode.dav1d_default_settings(settings);
-        settings.n_threads = 1;
+        settings.n_threads = ctx.maxThreads;
         settings.apply_grain = 0;
         settings.max_frame_delay = 1;
         settings.all_layers = 0;

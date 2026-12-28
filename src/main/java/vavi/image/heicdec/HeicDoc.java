@@ -1,6 +1,15 @@
 package vavi.image.heicdec;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Deque;
+import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * document.c + decode.c -- heic_doc open, probe, metadata, and primary/sequence decode orchestration.
@@ -690,6 +699,95 @@ public final class HeicDoc {
         }
     }
 
+    private static void copyColorInfo(Heic.Frame out, Heic.Frame tile) {
+        out.fullRange = tile.fullRange;
+        out.matrixCoeffs = tile.matrixCoeffs;
+        out.colorPrimaries = tile.colorPrimaries;
+        out.transferCharacteristics = tile.transferCharacteristics;
+    }
+
+    private record Message(Heic.Severity severity, String text) {}
+
+    /** A decoded grid tile with the messages reported while decoding. */
+    private record GridTile(Heic.Frame frame, List<Message> messages) {}
+
+    /**
+     * Decodes a grid tile on a worker thread.
+     * @param workers idle workers, each of them has own decoder states
+     * @param stop true: the result is not needed any more
+     * @return null when failed
+     */
+    private GridTile decodeGridTile(int tileId, Queue<HeicDoc> workers, AtomicBoolean stop, Heic.Abort ab, int depth) {
+        if (stop.get()) return null;
+        HeicDoc worker = workers.poll();
+        if (worker == null) {
+            worker = new HeicDoc();
+            worker.ctx = HeicContext.forWorker(ctx);
+            worker.data = data;
+            worker.len = len;
+            worker.container = container; // read only while decoding
+            worker.kind = kind;
+        }
+        List<Message> messages = new ArrayList<>();
+        worker.ctx.error = (severity, text) -> messages.add(new Message(severity, text));
+        Heic.Frame frame = new Heic.Frame();
+        try {
+            Heic.Item item = new Heic.Item();
+            if (container.getItem(tileId, item) == 0 &&
+                worker.decodeItem(item, frame, ab, depth + 1) == 0) {
+                workers.add(worker);
+                return new GridTile(frame, messages);
+            }
+        } catch (RuntimeException | OutOfMemoryError e) {
+            // the caller decodes this tile again, and gets the same one if it is reproducible
+        }
+        ctx.frameFree(frame);
+        return null; // don't reuse the worker, its states may be broken
+    }
+
+    /**
+     * Decodes grid tiles using the common pool. Tiles are always merged in order by the caller's thread,
+     * so the result is the same as decoding one by one.
+     * @return number of tiles merged into out. when it's less than nTiles, the tile at the index
+     *         couldn't be decoded, the caller should go on from there without threads,
+     *         that reports the error (or succeeds, if there was just not enough memory for threads).
+     */
+    private int decodeGridParallel(int[] tileIds, int nTiles, Heic.Frame out, Heic.Abort ab, int depth,
+                                   int cols, int tileW, int tileH, int outW, int outH) {
+        int window = Math.min(nTiles, Math.min(ctx.maxThreads, ForkJoinPool.commonPool().getParallelism() + 1));
+        if (window <= 1) return 0;
+
+        Queue<HeicDoc> workers = new ConcurrentLinkedQueue<>();
+        Deque<ForkJoinTask<GridTile>> tasks = new ArrayDeque<>(window); // limits the frames alive
+        AtomicBoolean stop = new AtomicBoolean();
+        int next = 0;
+        int done = 0;
+        try {
+            while (done < nTiles) {
+                while (next < nTiles && tasks.size() < window) {
+                    int tileId = tileIds[next++];
+                    tasks.add(ForkJoinTask.adapt(() -> decodeGridTile(tileId, workers, stop, ab, depth)).fork());
+                }
+                GridTile tile = tasks.remove().join();
+                if (tile == null) break;
+                for (Message m : tile.messages) ctx.error(m.severity, "%s", m.text);
+                if (done == 0) copyColorInfo(out, tile.frame);
+                blitTile(out, tile.frame, done, cols, tileW, tileH, outW, outH);
+                ctx.frameFree(tile.frame);
+                done++;
+            }
+        } finally {
+            // nothing may be left running when returning (don't use cancel(), that doesn't wait for running ones)
+            stop.set(true);
+            for (ForkJoinTask<GridTile> task : tasks) {
+                task.quietlyJoin();
+                if (task.isCompletedNormally() && task.getRawResult() != null)
+                    ctx.frameFree(task.getRawResult().frame);
+            }
+        }
+        return done;
+    }
+
     private int decodeGrid(Heic.Item gridItem, Heic.Frame out, Heic.Abort ab, int depth) {
         HeifContainer.ItemDataSlice slice = new HeifContainer.ItemDataSlice();
         if (container.itemData(gridItem.id, slice) != 0) return -1;
@@ -753,7 +851,10 @@ public final class HeicDoc {
         out.chromaBitDepth = chroma != 0 ? chromaBitDepth : 0;
 
         Heic.Frame tileFrame = new Heic.Frame();
-        for (int ti = 0; ti < nTiles; ti++) {
+        int start = 0;
+        if (ctx.maxThreads > 1 && nTiles > 1)
+            start = decodeGridParallel(tileIds, nTiles, out, ab, depth, cols, tileW, tileH, outW, outH);
+        for (int ti = start; ti < nTiles; ti++) {
             if (Heic.Abort.check(ab)) {
                 ctx.frameFree(tileFrame);
                 ctx.frameFree(out);
@@ -771,12 +872,7 @@ public final class HeicDoc {
                 ctx.error(Heic.Severity.ERROR, "grid tile %d decode failed", ti);
                 return -1;
             }
-            if (ti == 0) {
-                out.fullRange = tileFrame.fullRange;
-                out.matrixCoeffs = tileFrame.matrixCoeffs;
-                out.colorPrimaries = tileFrame.colorPrimaries;
-                out.transferCharacteristics = tileFrame.transferCharacteristics;
-            }
+            if (ti == 0) copyColorInfo(out, tileFrame);
             blitTile(out, tileFrame, ti, cols, tileW, tileH, outW, outH);
         }
         ctx.frameFree(tileFrame);

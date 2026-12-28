@@ -166,7 +166,7 @@ public class HevcIntra {
             if (frame.chromaFormat == 1 || frame.chromaFormat == 2) subX = 2;
             if (frame.chromaFormat == 1) subY = 2;
         }
-        long idx = (long) ((y * subY) / predModeMinPu) * predModeStride + (x * subX) / predModeMinPu;
+        long idx = (long) (((long) y * subY) / predModeMinPu) * predModeStride + ((long) x * subX) / predModeMinPu;
         return idx >= 0 && idx < predModeN && predModeMap[(int) idx] == PRED_INTRA;
     }
 
@@ -352,9 +352,7 @@ public class HevcIntra {
                 pf[pfc + i] = (border[idx + 1] + 2 * border[idx] + border[idx - 1] + 2) >> 2;
             }
         }
-        for (int i = 0; i <= 4 * nT; i++) {
-            border[center - 2 * nT + i] = pf[pfc - 2 * nT + i];
-        }
+        System.arraycopy(pf, pfc - 2 * nT + 0, border, center - 2 * nT + 0, 4 * nT + 1);
     }
 
     private static void predictPlanar(short[] plane, int stride, int x, int y,
@@ -429,7 +427,7 @@ public class HevcIntra {
         int rc = 2 * MAX_INTRA;
 
         if (mode >= 18) {
-            for (int i = 0; i <= n; i++) refArr[rc + i] = border[center + i];
+            if (n + 1 >= 0) System.arraycopy(border, center + 0, refArr, rc + 0, n + 1);
             if (angle < 0) {
                 int inv = invAngle(mode);
                 int ext = (n * angle) >> 5;

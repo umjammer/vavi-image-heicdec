@@ -26,40 +26,39 @@ public final class Dav1dLfMask {
                 : ((tx_masks[depth] >>> (y_off * 4 + x_off)) & 1);
 
         if (is_split != 0) {
-            int sub = t_dim.sub;
-            int htw4 = t_dim.w >> 1;
-            int hth4 = t_dim.h >> 1;
+            int sub = t_dim.sub();
+            int htw4 = t_dim.w() >> 1;
+            int hth4 = t_dim.h() >> 1;
 
             decomp_tx(txa, yBase, xBase, sub, depth + 1, y_off * 2, x_off * 2, tx_masks);
-            if (t_dim.w >= t_dim.h) {
+            if (t_dim.w() >= t_dim.h()) {
                 decomp_tx(txa, yBase, xBase + htw4, sub, depth + 1, y_off * 2, x_off * 2 + 1, tx_masks);
             }
-            if (t_dim.h >= t_dim.w) {
+            if (t_dim.h() >= t_dim.w()) {
                 decomp_tx(txa, yBase + hth4, xBase, sub, depth + 1, y_off * 2 + 1, x_off * 2, tx_masks);
-                if (t_dim.w >= t_dim.h) {
+                if (t_dim.w() >= t_dim.h()) {
                     decomp_tx(txa, yBase + hth4, xBase + htw4, sub, depth + 1, y_off * 2 + 1, x_off * 2 + 1, tx_masks);
                 }
             }
         } else {
-            byte lw = (byte) imin(2, t_dim.lw);
-            byte lh = (byte) imin(2, t_dim.lh);
-            for (int y = 0; y < t_dim.h; y++) {
-                Arrays.fill(txa[0][0][yBase + y], xBase, xBase + t_dim.w, lw);
-                Arrays.fill(txa[1][0][yBase + y], xBase, xBase + t_dim.w, lh);
-                txa[0][1][yBase + y][xBase] = (byte) t_dim.w;
+            byte lw = (byte) imin(2, t_dim.lw());
+            byte lh = (byte) imin(2, t_dim.lh());
+            for (int y = 0; y < t_dim.h(); y++) {
+                Arrays.fill(txa[0][0][yBase + y], xBase, xBase + t_dim.w(), lw);
+                Arrays.fill(txa[1][0][yBase + y], xBase, xBase + t_dim.w(), lh);
+                txa[0][1][yBase + y][xBase] = (byte) t_dim.w();
             }
-            Arrays.fill(txa[1][1][yBase], xBase, xBase + t_dim.w, (byte) t_dim.h);
+            Arrays.fill(txa[1][1][yBase], xBase, xBase + t_dim.w(), (byte) t_dim.h());
         }
     }
 
-    private static void mask_edges_inter(short[][][][] masks, int by4, int bx4,
+    private static void mask_edges_inter(byte[][][][] txa, short[][][][] masks, int by4, int bx4,
                                          int w4, int h4, int skip,
                                          int max_tx, int[] tx_masks,
                                          byte[] a, int aOff, byte[] l, int lOff) {
         TxfmInfo t_dim = Dav1dTables.dav1d_txfm_dimensions[max_tx];
-        byte[][][][] txa = new byte[2][2][32][32];
-        for (int y_off = 0, y = 0; y < h4; y += t_dim.h, y_off++) {
-            for (int x_off = 0, x = 0; x < w4; x += t_dim.w, x_off++) {
+        for (int y_off = 0, y = 0; y < h4; y += t_dim.h(), y_off++) {
+            for (int x_off = 0, x = 0; x < w4; x += t_dim.w(), x_off++) {
                 decomp_tx(txa, y, x, max_tx, 0, y_off, x_off, tx_masks);
             }
         }
@@ -122,8 +121,8 @@ public final class Dav1dLfMask {
                                          int w4, int h4, int tx,
                                          byte[] a, int aOff, byte[] l, int lOff) {
         TxfmInfo t_dim = Dav1dTables.dav1d_txfm_dimensions[tx];
-        int twl4c = imin(2, t_dim.lw);
-        int thl4c = imin(2, t_dim.lh);
+        int twl4c = imin(2, t_dim.lw());
+        int thl4c = imin(2, t_dim.lh());
 
         // left block edge
         int mask = 1 << by4;
@@ -142,7 +141,7 @@ public final class Dav1dLfMask {
         }
 
         // inner (tx) left|right edges
-        int hstep = t_dim.w;
+        int hstep = t_dim.w();
         long t = 1L << by4;
         int inner = (int) ((t << h4) - t);
         int inner1 = inner & 0xFFFF;
@@ -153,7 +152,7 @@ public final class Dav1dLfMask {
         }
 
         // inner (tx) top/bottom edges
-        int vstep = t_dim.h;
+        int vstep = t_dim.h();
         t = 1L << bx4;
         inner = (int) ((t << w4) - t);
         inner1 = inner & 0xFFFF;
@@ -172,8 +171,8 @@ public final class Dav1dLfMask {
                                           int tx, byte[] a, int aOff, byte[] l, int lOff,
                                           int ss_hor, int ss_ver) {
         TxfmInfo t_dim = Dav1dTables.dav1d_txfm_dimensions[tx];
-        int twl4c = t_dim.lw != 0 ? 1 : 0;
-        int thl4c = t_dim.lh != 0 ? 1 : 0;
+        int twl4c = t_dim.lw() != 0 ? 1 : 0;
+        int thl4c = t_dim.lh() != 0 ? 1 : 0;
         int vbits = 4 - ss_ver, hbits = 4 - ss_hor;
         int vmask = 16 >> ss_ver, hmask = 16 >> ss_hor;
         int vmax = 1 << vmask, hmax = 1 << hmask;
@@ -195,7 +194,7 @@ public final class Dav1dLfMask {
         }
 
         if (skip_inter == 0) {
-            int hstep = t_dim.w;
+            int hstep = t_dim.w();
             long t = 1L << cby4;
             int inner = (int) ((t << ch4) - t);
             int inner1 = inner & ((1 << vmask) - 1);
@@ -205,7 +204,7 @@ public final class Dav1dLfMask {
                 if (inner2 != 0) masks[0][cbx4 + x][twl4c][1] |= (short) inner2;
             }
 
-            int vstep = t_dim.h;
+            int vstep = t_dim.h();
             t = 1L << cbx4;
             inner = (int) ((t << cw4) - t);
             inner1 = inner & ((1 << hmask) - 1);
@@ -261,12 +260,13 @@ public final class Dav1dLfMask {
 
         int cbx4 = bx4 >> ss_hor;
         int cby4 = by4 >> ss_ver;
-        fill_levelcache_block(level_cache[1], ((by >> ss_ver) * b4_stride + (bx >> ss_hor)) * 2, b4_stride, cbw4, cbh4,
+        int uv_b4_stride = b4_stride >> ss_hor;
+        fill_levelcache_block(level_cache[1], ((by >> ss_ver) * uv_b4_stride + (bx >> ss_hor)) * 2, uv_b4_stride, cbw4, cbh4,
                 filter_level[2][refIdx][isGmv], filter_level[3][refIdx][isGmv]);
         mask_edges_chroma(lflvl.filter_uv, cby4, cbx4, cbw4, cbh4, 0, uvtx, auv, auvOff, luv, luvOff, ss_hor, ss_ver);
     }
 
-    public static void dav1d_create_lf_mask_inter(Av1Filter lflvl, byte[][] level_cache, int b4_stride,
+    public static void dav1d_create_lf_mask_inter(byte[][][][] txa, Av1Filter lflvl, byte[][] level_cache, int b4_stride,
                                                   int[][][] filter_level, int refIdx, int isGmv,
                                                   int bx, int by, int iw, int ih, int skip, int bs,
                                                   int max_ytx, int[] tx_masks, int uvtx, int layout,
@@ -281,7 +281,7 @@ public final class Dav1dLfMask {
         if (bw4 > 0 && bh4 > 0) {
             fill_levelcache_block(level_cache[0], (by * b4_stride + bx) * 2, b4_stride, bw4, bh4,
                     filter_level[0][refIdx][isGmv], filter_level[1][refIdx][isGmv]);
-            mask_edges_inter(lflvl.filter_y, by4, bx4, bw4, bh4, skip, max_ytx, tx_masks, ay, ayOff, ly, lyOff);
+            mask_edges_inter(txa, lflvl.filter_y, by4, bx4, bw4, bh4, skip, max_ytx, tx_masks, ay, ayOff, ly, lyOff);
         }
 
         if (auv == null) return;
@@ -294,7 +294,8 @@ public final class Dav1dLfMask {
 
         int cbx4 = bx4 >> ss_hor;
         int cby4 = by4 >> ss_ver;
-        fill_levelcache_block(level_cache[1], ((by >> ss_ver) * b4_stride + (bx >> ss_hor)) * 2, b4_stride, cbw4, cbh4,
+        int uv_b4_stride = b4_stride >> ss_hor;
+        fill_levelcache_block(level_cache[1], ((by >> ss_ver) * uv_b4_stride + (bx >> ss_hor)) * 2, uv_b4_stride, cbw4, cbh4,
                 filter_level[2][refIdx][isGmv], filter_level[3][refIdx][isGmv]);
         mask_edges_chroma(lflvl.filter_uv, cby4, cbx4, cbw4, cbh4, skip, uvtx, auv, auvOff, luv, luvOff, ss_hor, ss_ver);
     }
